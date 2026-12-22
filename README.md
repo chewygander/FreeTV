@@ -9,7 +9,7 @@ A lightweight live television player for Android phones, tablets and Android TV,
 - Package: `com.freetv.backup`
 - SHA-256: `5c57ad925448b84804207c1499e05b32d7827a4b0bd01e3a4a56a47e5a418f5c`
 
-Transfer the APK to your device and install it using the device's normal sideloading controls. It is a separately identified app and can coexist with Channel Harbour. Android TV launcher support is included, but physical-TV testing is still pending. The first launch requires internet to download the channel catalogue. Subsequent launches use the locally cached catalogue while refreshing it. Version 1.1.1 is the public build with no prebundled stream listings.
+Transfer the APK to your device and install it using the device's normal sideloading controls. Android TV launcher support is included, but physical-TV testing is still pending. The first launch requires internet to download the channel catalogue. Subsequent launches use the locally cached catalogue while refreshing it. Version 1.1.1 is the public build with no prebundled stream listings.
 
 ## Features
 
