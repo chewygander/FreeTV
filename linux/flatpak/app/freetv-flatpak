@@ -1,0 +1,4 @@
+#!/bin/sh
+export PYTHONDONTWRITEBYTECODE=1
+cd /app/share/freetv || exit 1
+exec python3 -m freetv_flatpak "$@"

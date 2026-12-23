@@ -1,6 +1,6 @@
 # freeTV
 
-A lightweight live television player for Android phones, tablets and Android TV, built around publicly listed internet television streams.
+A lightweight live television player for Android phones, tablets, Android TV and Linux, built around publicly listed internet television streams.
 
 ## Download
 
@@ -11,7 +11,11 @@ A lightweight live television player for Android phones, tablets and Android TV,
 
 Transfer the APK to your device and install it using the device's normal sideloading controls. Android TV launcher support is included, but physical-TV testing is still pending. The first launch requires internet to download the channel catalogue. Subsequent launches use the locally cached catalogue while refreshing it. Version 1.1.1 is the public build with no prebundled stream listings.
 
-## Features
+## Linux / Bazzite (Flatpak)
+
+A native Linux desktop edition is in [linux/flatpak](linux/flatpak/README.md). Download an installable Flatpak from a successful [Build Linux Flatpak workflow run](https://github.com/chewygander/FreeTV/actions). The Linux edition uses GTK4 and GStreamer; it does not require Distrobox or changes to Bazzite's host OS.
+
+## Android features
 
 - Browse public channels by language, country and category; remember your preferred language.
 - Channel logos and Now/Next programme information where available.

@@ -1,0 +1,31 @@
+{
+  "app-id": "io.github.chewygander.FreeTV",
+  "runtime": "org.gnome.Platform",
+  "runtime-version": "50",
+  "sdk": "org.gnome.Sdk",
+  "command": "freetv-flatpak",
+  "finish-args": [
+    "--share=network",
+    "--share=ipc",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--device=dri"
+  ],
+  "modules": [
+    {
+      "name": "freetv",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 freetv-flatpak /app/bin/freetv-flatpak",
+        "install -d /app/share/freetv",
+        "cp -r freetv_flatpak tests /app/share/freetv/",
+        "install -Dm644 io.github.chewygander.FreeTV.desktop /app/share/applications/io.github.chewygander.FreeTV.desktop",
+        "install -Dm644 io.github.chewygander.FreeTV.svg /app/share/icons/hicolor/scalable/apps/io.github.chewygander.FreeTV.svg",
+        "install -Dm644 io.github.chewygander.FreeTV.metainfo.xml /app/share/metainfo/io.github.chewygander.FreeTV.metainfo.xml",
+        "cd /app/share/freetv && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v"
+      ],
+      "sources": [{ "type": "dir", "path": "app" }]
+    }
+  ]
+}

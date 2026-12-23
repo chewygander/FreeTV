@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=freeTV
+Comment=Browse and watch live television
+Exec=freetv-flatpak
+Icon=io.github.chewygander.FreeTV
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Player;
+StartupNotify=true

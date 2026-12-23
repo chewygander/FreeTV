@@ -1,0 +1,40 @@
+# freeTV for Linux / Bazzite — Flatpak
+
+A native GTK4 live-television browser on the GNOME 50 Flatpak runtime, with GStreamer for embedded playback on Wayland and X11. No Distrobox or host package installation is necessary to run a finished bundle.
+
+## Installing a finished bundle on Bazzite
+
+Download the x86-64 Flatpak bundle from a successful [Build Linux Flatpak workflow run](https://github.com/chewygander/FreeTV/actions) and extract the artifact ZIP if needed. From Desktop Mode, open the .flatpak file with your software installer, or in a terminal in its folder run:
+
+    flatpak install --user ./freeTV-Linux-x86_64.flatpak
+
+The GNOME runtime and codecs extension may need to download from Flathub the first time. If necessary, add the Flathub user remote using:
+
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+After installing, open freeTV in your application menu or use:
+
+    flatpak run io.github.chewygander.FreeTV
+
+The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
+
+## Features
+
+- First-run language chooser with remembered preference, channel search, categories, countries, favourites and logos.
+- Programme listings from the public XMLTV sources; available guide coverage varies.
+- Native integrated video using GTK4 and GStreamer playback, Fit/Zoom/Stretch, pause, stop, fullscreen, volume and available audio/subtitle tracks.
+- Public channel data downloads on first launch; no bundled channel snapshot or provider credentials.
+
+Audio and subtitle options depend on the stream. Availability, codec and regional constraints vary. Use only sources you are entitled to watch.
+
+## Build from source
+
+With flatpak and flatpak-builder available (or the Flathub org.flatpak.Builder app), run from this directory:
+
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo builddir io.github.chewygander.FreeTV.json
+    flatpak build-bundle repo freeTV-Linux-x86_64.flatpak io.github.chewygander.FreeTV --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+
+This version uses the GNOME runtime instead of installing MPV on the host; it keeps all playback inside the app. The Flatpak workflow tests core parsing and a synthetic GStreamer video frame in its own runtime. Live playback on actual Bazzite hardware remains to be tested. The Android APK is a separate build and is not changed by this project.
+
+Upstream data: https://github.com/iptv-org/iptv and public XMLTV guide feeds from Freeview EPG, EPG.PW and Kanya. The Flatpak runtime provides GTK and GStreamer libraries. No source redistribution licence has been selected for freeTV itself.
