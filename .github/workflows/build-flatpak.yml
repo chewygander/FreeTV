@@ -1,0 +1,44 @@
+name: Build Linux Flatpak
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'linux/flatpak/**'
+      - '.github/workflows/build-flatpak.yml'
+permissions:
+  contents: read
+jobs:
+  flatpak:
+    name: Build x86-64 Flatpak
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: linux/flatpak/io.github.chewygander.FreeTV.json
+          bundle: freeTV-Linux-x86_64.flatpak
+          cache-key: freetv-flatpak-gnome50-v1
+          upload-artifact: false
+      - name: Verify bundle and synthetic video playback
+        shell: bash
+        run: |
+          set -euo pipefail
+          flatpak install --user --noninteractive --reinstall ./freeTV-Linux-x86_64.flatpak
+          flatpak run --user io.github.chewygander.FreeTV --self-test
+          if command -v xvfb-run >/dev/null; then
+            xvfb-run -a flatpak run --user --socket=x11 --env=GDK_BACKEND=x11 io.github.chewygander.FreeTV --ui-smoke
+          fi
+          sha256sum freeTV-Linux-x86_64.flatpak > SHA256SUMS.txt
+      - name: Upload installable Flatpak
+        uses: actions/upload-artifact@v4
+        with:
+          name: freeTV-Linux-x86_64
+          path: |
+            freeTV-Linux-x86_64.flatpak
+            SHA256SUMS.txt
+          if-no-files-found: error
