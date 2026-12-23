@@ -22,7 +22,7 @@ jobs:
         with:
           manifest-path: linux/flatpak/io.github.chewygander.FreeTV.json
           bundle: freeTV-Linux-x86_64.flatpak
-          cache-key: freetv-flatpak-gnome50-v1
+          cache-key: freetv-flatpak-gnome50-v2
           upload-artifact: false
       - name: Verify bundle and synthetic video playback
         shell: bash
@@ -30,9 +30,10 @@ jobs:
           set -euo pipefail
           flatpak install --user --noninteractive --reinstall ./freeTV-Linux-x86_64.flatpak
           flatpak run --user io.github.chewygander.FreeTV --self-test
-          if command -v xvfb-run >/dev/null; then
-            xvfb-run -a flatpak run --user --socket=x11 --env=GDK_BACKEND=x11 io.github.chewygander.FreeTV --ui-smoke
+          if ! command -v xvfb-run >/dev/null; then
+            dnf install -y xorg-x11-server-Xvfb xauth
           fi
+          xvfb-run -a flatpak run --user --socket=x11 --env=GDK_BACKEND=x11 io.github.chewygander.FreeTV --ui-smoke
           sha256sum freeTV-Linux-x86_64.flatpak > SHA256SUMS.txt
       - name: Upload installable Flatpak
         uses: actions/upload-artifact@v4

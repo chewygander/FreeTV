@@ -13,7 +13,7 @@ gi.require_version("Gdk","4.0")
 from gi.repository import Gtk, Gdk, Gio, GLib, Pango
 from .catalogue import (ALL, MODES, LanguageIndex, atomic_bytes, download, get_guides,
                         get_playlist, read_json, parse_m3u)
-from .player import LivePlayer, self_test
+from .player import LivePlayer, self_test, create_texture
 
 ID="io.github.chewygander.FreeTV"
 PAGE=120
@@ -39,6 +39,8 @@ row:hover {background:#1c3143;}
 .screen {background:#03060a;border-radius:12px;border:1px solid #283a4e;}
 .preview-title {font-size:21px;font-weight:750;}
 .live {color:#a8f77b;font-weight:700;}
+.fullscreen-video {background:#000;}
+.fullscreen-controls {background:rgba(9,16,25,0.92);border-radius:14px;padding:12px;}
 .fav {font-size:18px;}
 .logo {background:#202e3b;border-radius:9px;}
 """
@@ -84,7 +86,7 @@ class Window(Gtk.ApplicationWindow):
         self.catalogue_executor=ThreadPoolExecutor(max_workers=2)
         self.guide_executor=ThreadPoolExecutor(max_workers=2)
         self.image_executor=ThreadPoolExecutor(max_workers=5)
-        self.is_fullscreen=False
+        self.fullscreen_active=False;self.hide_controls_id=None
         self.build()
         self.player=LivePlayer(self.draw_frame,self.playback_status)
         self.connect("close-request",self.close_window)
@@ -96,9 +98,11 @@ class Window(Gtk.ApplicationWindow):
             self.rows=parse_m3u(io.StringIO('#EXTM3U\n#EXTINF:-1 tvg-id="Example.uk" group-title="News",Example TV\nhttps://example.com/live.m3u8\n'))
             self.language_index=LanguageIndex()
             self.rebuild_groups();self.apply_filter()
-            GLib.timeout_add(1000, lambda:(self.close(),False)[1])
+            GLib.timeout_add(600,self.smoke_fullscreen)
     def build(self):
-        root=box(True,0);self.set_child(root)
+        root=box(True,0);self.browser_view=root
+        self.views=Gtk.Stack(hhomogeneous=False,vhomogeneous=False)
+        self.views.add_named(root,"browser");self.set_child(self.views)
         self.head=box(False,12);self.head.add_css_class("free-head")
         root.append(self.head)
         logo=label("freeTV","brand");self.head.append(logo)
@@ -177,15 +181,120 @@ class Window(Gtk.ApplicationWindow):
         vol=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,0,100,1);vol.set_value(80);vol.set_hexpand(True)
         vol.connect("value-changed",lambda w:self.player.volume(w.get_value()/100) if hasattr(self,"player") else None)
         volume.append(vol);self.right.append(volume)
+        diagnostics=box();self.right.append(diagnostics)
+        diagnostics.append(btn("↻ Reconnect",self.reconnect))
+        self.decoder=dropdown(["Auto decode","Software decode"]);self.decoder.set_hexpand(True)
+        self.decoder.set_selected(1 if self.settings.get("software_decode",False) else 0)
+        self.decoder.set_tooltip_text("Software decode avoids GPU decoder problems and may use more CPU. Takes effect when you play or reconnect.")
+        self.decoder.connect("notify::selected",lambda *_:self.save());diagnostics.append(self.decoder)
         self.player_status=label("Select a channel","muted",True);self.right.append(self.player_status)
         bottom=box();bottom.set_margin_start(18);bottom.set_margin_end(18);bottom.set_margin_bottom(10)
         self.keyboard=label("F5 Refresh  ·  Ctrl+F Search  ·  F11 Fullscreen  ·  Ctrl+↑/↓ Channel","muted")
         bottom.append(self.keyboard);root.append(bottom);self.foot=bottom
+        self.build_fullscreen()
+        self.resize_video()
+    def build_fullscreen(self):
+        self.full_view=Gtk.Overlay();self.full_view.add_css_class("fullscreen-video")
+        self.full_picture=Gtk.Picture(can_shrink=True,hexpand=True,vexpand=True)
+        self.full_view.set_child(self.full_picture)
+        self.full_placeholder=label("Select a channel","muted",True)
+        self.full_placeholder.set_halign(Gtk.Align.CENTER);self.full_placeholder.set_valign(Gtk.Align.CENTER)
+        self.full_placeholder.set_can_target(False);self.full_view.add_overlay(self.full_placeholder)
+        self.full_controls=box(True,8);self.full_controls.add_css_class("fullscreen-controls")
+        self.full_controls.set_halign(Gtk.Align.FILL);self.full_controls.set_valign(Gtk.Align.END)
+        for side in ("start","end","bottom"):getattr(self.full_controls,"set_margin_"+side)(20)
+        self.full_title=label("Live TV","channel-title");self.full_controls.append(self.full_title)
+        actions=box();self.full_controls.append(actions)
+        actions.append(btn("Play / Pause",lambda:self.player.toggle_pause()))
+        actions.append(btn("Reconnect",self.reconnect))
+        actions.append(btn("Audio",lambda:self.playback_status(self.player.cycle_audio())))
+        actions.append(btn("CC",lambda:self.playback_status(self.player.cycle_subs())))
+        self.full_size=dropdown(["Fit","Zoom","Stretch"]);actions.append(self.full_size)
+        self.full_size.connect("notify::selected",self.full_size_changed)
+        spacer=box();spacer.set_hexpand(True);actions.append(spacer)
+        actions.append(btn("Exit fullscreen · Esc",self.fullscreen,"active"))
+        self.full_view.add_overlay(self.full_controls)
+        self.full_view.set_measure_overlay(self.full_controls,False)
+        motion=Gtk.EventControllerMotion();motion.connect("motion",lambda *_:self.show_full_controls());self.full_view.add_controller(motion)
+        click=Gtk.GestureClick();click.connect("released",self.full_clicked);self.full_picture.add_controller(click)
+        keys=Gtk.EventControllerKey();keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed",self.full_key_pressed);self.add_controller(keys)
+        self.views.add_named(self.full_view,"fullscreen")
+        self.views.set_visible_child(self.browser_view)
+        self.connect("notify::fullscreened",self.fullscreen_changed)
+    def full_size_changed(self,*_):
+        if self.size.get_selected()!=self.full_size.get_selected():
+            self.size.set_selected(self.full_size.get_selected())
+        if self.fullscreen_active:self.show_full_controls()
+    def full_clicked(self,_gesture,n,_x,_y):
+        if n==2:self.fullscreen()
+        else:self.show_full_controls()
+    def full_key_pressed(self,_controller,key,_code,_mods):
+        if self.fullscreen_active and key==Gdk.KEY_Escape:
+            self.fullscreen();return True
+        if self.fullscreen_active:self.show_full_controls()
+        return False
+    def show_full_controls(self):
+        if not self.fullscreen_active:return
+        if self.hide_controls_id is not None:GLib.source_remove(self.hide_controls_id)
+        self.full_controls.set_visible(True)
+        self.full_picture.set_cursor_from_name("default")
+        self.hide_controls_id=GLib.timeout_add(3000,self.hide_full_controls)
+    def hide_full_controls(self):
+        self.hide_controls_id=None
+        self.full_controls.set_visible(False)
+        if self.fullscreen_active:self.full_picture.set_cursor_from_name("none")
+        return False
+    def show_fullscreen_view(self,active):
+        self.fullscreen_active=active
+        self.views.set_visible_child(self.full_view if active else self.browser_view)
+        if active:
+            self.full_title.set_label(self.playing.name if self.playing else "Live TV")
+            self.show_full_controls()
+        else:
+            if self.hide_controls_id is not None:
+                GLib.source_remove(self.hide_controls_id);self.hide_controls_id=None
+            self.hide_full_controls()
+    def fullscreen_changed(self,*_):
+        if not self.get_property("fullscreened") and self.fullscreen_active:
+            self.show_fullscreen_view(False)
+        elif self.get_property("fullscreened") and not self.fullscreen_active:
+            self.show_fullscreen_view(True)
+    def smoke_fullscreen(self):
+        try:
+            tex=create_texture((2,2,8,bytes([40,80,120,255])*4))
+            self.draw_frame(tex)
+            generation=self.player.generation
+            original=self.size.get_selected()
+            self.show_fullscreen_view(True)
+            assert self.views.get_visible_child()==self.full_view
+            assert self.full_picture.get_paintable()==tex and self.picture.get_paintable()==tex
+            assert self.full_controls.get_visible()
+            self.full_size.set_selected(2)
+            assert self.picture.get_content_fit()==Gtk.ContentFit.FILL
+            assert self.full_picture.get_content_fit()==Gtk.ContentFit.FILL
+            self.full_size.set_selected(1)
+            assert self.full_picture.get_content_fit()==Gtk.ContentFit.COVER
+            self.full_size.set_selected(0)
+            assert self.full_picture.get_content_fit()==Gtk.ContentFit.CONTAIN
+            GLib.source_remove(self.hide_controls_id);self.hide_full_controls()
+            assert not self.full_controls.get_visible()
+            self.show_full_controls();assert self.full_controls.get_visible()
+            assert self.full_key_pressed(None,Gdk.KEY_Escape,0,0)
+            assert self.views.get_visible_child()==self.browser_view
+            assert self.player.generation==generation and self.picture.get_paintable()==tex
+            self.size.set_selected(original)
+            self.get_application().smoke_ok=True
+            print("Fullscreen view, escape, aspect modes, control hiding and retained frame verified.")
+        except Exception:
+            import traceback;traceback.print_exc()
+        finally:self.close()
+        return False
     def save(self):
         if self.smoke:return
         import json
         try:
-            atomic_bytes(self.config/"settings.json",json.dumps({"language":self.language,"mode":self.mode,"favorites":sorted(self.favorites),"size":selected(self.size)}).encode())
+            atomic_bytes(self.config/"settings.json",json.dumps({"language":self.language,"mode":self.mode,"favorites":sorted(self.favorites),"size":selected(self.size),"software_decode":self.decoder.get_selected()==1}).encode())
         except OSError:self.state.set_label("Preferences could not be saved")
     def submit(self,executor,work,done):
         f=executor.submit(work)
@@ -364,26 +473,38 @@ class Window(Gtk.ApplicationWindow):
         if self.fav_only:self.apply_filter(False)
     def draw_frame(self,texture):
         self.picture.set_paintable(texture);self.placeholder.set_visible(texture is None)
+        self.full_picture.set_paintable(texture);self.full_placeholder.set_visible(texture is None)
     def playback_status(self,message):
         self.player_status.set_label(message)
-        self.live_badge.set_label("● LIVE" if message=="Playing live" else "PLAYER")
+        self.live_badge.set_label("● LIVE" if message.startswith("Playing live") else "PLAYER")
+        if not self.picture.get_paintable():
+            self.placeholder.set_label(message);self.full_placeholder.set_label(message)
     def play_selected(self):
         if self.selection:
             self.playing=self.selection
+            self.full_title.set_label(self.playing.name)
             self.placeholder.set_label("Connecting to "+self.playing.name)
-            self.player.start(self.playing,self.language)
+            self.player.start(self.playing,self.language,self.decoder.get_selected()==1)
+    def reconnect(self):
+        if self.playing:self.player.reconnect(self.decoder.get_selected()==1)
+        else:self.play_selected()
     def stop(self):
         self.player.stop();self.playing=None
         self.placeholder.set_label("▶  Select a channel");self.live_badge.set_label("READY")
         self.player_status.set_label("Stopped")
     def fullscreen(self):
-        self.is_fullscreen=not self.is_fullscreen
-        self.left.set_visible(not self.is_fullscreen);self.head.set_visible(not self.is_fullscreen);self.foot.set_visible(not self.is_fullscreen)
-        if self.is_fullscreen:Gtk.Window.fullscreen(self)
+        active=not self.fullscreen_active
+        self.show_fullscreen_view(active)
+        if active:Gtk.Window.fullscreen(self)
         else:Gtk.Window.unfullscreen(self)
     def resize_video(self):
-        self.picture.set_content_fit({"Fit":Gtk.ContentFit.CONTAIN,"Zoom":Gtk.ContentFit.COVER,"Stretch":Gtk.ContentFit.FILL}.get(selected(self.size),Gtk.ContentFit.CONTAIN))
-        self.save()
+        fit={"Fit":Gtk.ContentFit.CONTAIN,"Zoom":Gtk.ContentFit.COVER,"Stretch":Gtk.ContentFit.FILL}.get(selected(self.size),Gtk.ContentFit.CONTAIN)
+        self.picture.set_content_fit(fit)
+        if hasattr(self,"full_picture"):
+            self.full_picture.set_content_fit(fit)
+            if self.full_size.get_selected()!=self.size.get_selected():
+                self.full_size.set_selected(self.size.get_selected())
+        if hasattr(self,"decoder"):self.save()
     def move_channel(self,n):
         if not self.visible:return
         cur=self.playing or self.selection
@@ -391,12 +512,15 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.0.0 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.0.1 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via GStreamer. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()
     def close_window(self,*_):
-        self.closed=True;self.save();self.player.close()
+        self.closed=True
+        if self.hide_controls_id is not None:
+            GLib.source_remove(self.hide_controls_id);self.hide_controls_id=None
+        self.save();self.player.close()
         for e in (self.catalogue_executor,self.guide_executor,self.image_executor):e.shutdown(wait=False,cancel_futures=True)
         return False
 
@@ -416,7 +540,7 @@ class App(Gtk.Application):
             a=Gio.SimpleAction.new(name,None);a.connect("activate",lambda _a,_p,f=fun:f());self.add_action(a)
             self.set_accels_for_action("app."+name,[key])
         self.win.present()
-        self.smoke_ok=True
+        if not self.smoke:self.smoke_ok=True
 
 def main(argv=None):
     argv=sys.argv[1:] if argv is None else argv
