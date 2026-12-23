@@ -36,7 +36,7 @@
         "*.la"
       ],
       "post-install": [
-        "install -Dm644 COPYING /app/share/licenses/libass/COPYING"
+        "install -Dm644 /run/build/libass/COPYING /app/share/licenses/libass/COPYING"
       ]
     },
     {
@@ -65,7 +65,7 @@
         "*.la"
       ],
       "post-install": [
-        "install -Dm644 LICENSE /app/share/licenses/libplacebo/LICENSE"
+        "install -Dm644 /run/build/libplacebo/LICENSE /app/share/licenses/libplacebo/LICENSE"
       ]
     },
     {
@@ -105,7 +105,7 @@
         "*.la"
       ],
       "post-install": [
-        "install -Dm644 LICENSE.LGPL /app/share/licenses/libmpv/LICENSE.LGPL"
+        "install -Dm644 /run/build/libmpv/LICENSE.LGPL /app/share/licenses/libmpv/LICENSE.LGPL"
       ]
     },
     {
