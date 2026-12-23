@@ -1,6 +1,6 @@
 # freeTV for Linux / Bazzite — Flatpak
 
-A native GTK4 live-television browser on the GNOME 50 Flatpak runtime, with GStreamer for embedded playback on Wayland and X11. No Distrobox or host package installation is necessary to run a finished bundle.
+A native GTK4 live-television browser on the GNOME 50 Flatpak runtime, with libmpv for embedded playback on Wayland and X11. No Distrobox or host package installation is necessary to run a finished bundle.
 
 ## Installing a finished bundle on Bazzite
 
@@ -18,17 +18,17 @@ After installing, open freeTV in your application menu or use:
 
 The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
 
-## Fullscreen and playback reliability update (1.0.1)
+## Embedded MPV playback (1.1.0)
 
 Double-click the video or press F11 to open a dedicated video-only fullscreen view. Move the pointer to reveal the controls; they hide after three seconds. Escape or double-click returns to the mini player without reopening the stream. Fit, Zoom and Stretch apply in both layouts.
 
-If video stops arriving or GStreamer reports a playback error, freeTV now attempts to reconnect to the same channel automatically. Retries are bounded and switch to software decoding. You can also use **Reconnect** or select **Software decode** before playing or reconnecting; software decoding may use more CPU. Buffering is handled without resuming a user-paused stream. The status line shows a diagnostic error domain/code without stream credentials.
+If video stops arriving or libmpv reports a playback error, freeTV now attempts to reconnect to the same channel automatically. Retries are bounded and switch to software decoding. You can also use **Reconnect** or select **Software decode** before playing or reconnecting; software decoding may use more CPU. Buffering is handled without resuming a user-paused stream. The status line shows a diagnostic error domain/code without stream credentials.
 
 ## Features
 
 - First-run language chooser with remembered preference, channel search, categories, countries, favourites and logos.
 - Programme listings from the public XMLTV sources; available guide coverage varies.
-- Native integrated video using GTK4 and GStreamer playback, Fit/Zoom/Stretch, pause, stop, fullscreen, volume and available audio/subtitle tracks.
+- Native integrated video using GTK4 and libmpv playback, Fit/Zoom/Stretch, pause, stop, fullscreen, volume and available audio/subtitle tracks.
 - Public channel data downloads on first launch; no bundled channel snapshot or provider credentials.
 
 Audio and subtitle options depend on the stream. Availability, codec and regional constraints vary. Use only sources you are entitled to watch.
@@ -41,6 +41,6 @@ With flatpak and flatpak-builder available (or the Flathub org.flatpak.Builder a
     flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo builddir io.github.chewygander.FreeTV.json
     flatpak build-bundle repo freeTV-Linux-x86_64.flatpak io.github.chewygander.FreeTV --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
-This version uses the GNOME runtime instead of installing MPV on the host; it keeps all playback inside the app. The Flatpak workflow tests core parsing, recovery timing, and continuous synthetic GStreamer video frames in its own runtime. Live playback on actual Bazzite hardware remains to be tested. The Android APK is a separate build and is not changed by this project.
+This version builds libmpv into the Flatpak rather than launching a separate player or installing MPV on the host. The GTK OpenGL surface remains attached during fullscreen transitions. MPV uses its audio clock, frame dropping and safe copy-back hardware decoding when available, and can be switched to software decoding. The GNOME runtime supplies FFmpeg libraries. Dependency sources and pinned versions are in the manifest. The Flatpak workflow tests core parsing, recovery timing, and synthetic decoding and continuous OpenGL frame rendering across fullscreen changes in its own runtime. Live playback on actual Bazzite hardware remains to be tested. The Android APK is a separate build and is not changed by this project.
 
-Upstream data: https://github.com/iptv-org/iptv and public XMLTV guide feeds from Freeview EPG, EPG.PW and Kanya. The Flatpak runtime provides GTK and GStreamer libraries. No source redistribution licence has been selected for freeTV itself.
+Upstream data: https://github.com/iptv-org/iptv and public XMLTV guide feeds from Freeview EPG, EPG.PW and Kanya. The runtime provides GTK; libmpv, libass and libplacebo are built from the pinned upstream sources and their license texts are installed under /app/share/licenses. No source redistribution licence has been selected for freeTV itself.

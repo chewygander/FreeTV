@@ -13,7 +13,7 @@ Transfer the APK to your device and install it using the device's normal sideloa
 
 ## Linux / Bazzite (Flatpak)
 
-A native Linux desktop edition is in [linux/flatpak](linux/flatpak/README.md). Download an installable Flatpak from a successful [Build Linux Flatpak workflow run](https://github.com/chewygander/FreeTV/actions). The Linux edition uses GTK4 and GStreamer; it does not require Distrobox or changes to Bazzite's host OS.
+A native Linux desktop edition is in [linux/flatpak](linux/flatpak/README.md). Download an installable Flatpak from a successful [Build Linux Flatpak workflow run](https://github.com/chewygander/FreeTV/actions). The Linux edition uses GTK4 and embedded libmpv; it does not require Distrobox or changes to Bazzite's host OS.
 
 ## Android features
 

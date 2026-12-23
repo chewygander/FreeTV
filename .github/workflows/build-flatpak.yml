@@ -12,7 +12,7 @@ jobs:
   flatpak:
     name: Build x86-64 Flatpak
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
       options: --privileged
@@ -22,9 +22,9 @@ jobs:
         with:
           manifest-path: linux/flatpak/io.github.chewygander.FreeTV.json
           bundle: freeTV-Linux-x86_64.flatpak
-          cache-key: freetv-flatpak-gnome50-v2
+          cache-key: freetv-flatpak-gnome50-mpv-v1
           upload-artifact: false
-      - name: Verify bundle and synthetic video playback
+      - name: Verify MPV decoding and embedded OpenGL playback
         shell: bash
         run: |
           set -euo pipefail
@@ -33,7 +33,7 @@ jobs:
           if ! command -v xvfb-run >/dev/null; then
             dnf install -y xorg-x11-server-Xvfb xauth
           fi
-          xvfb-run -a flatpak run --user --socket=x11 --env=GDK_BACKEND=x11 io.github.chewygander.FreeTV --ui-smoke
+          xvfb-run -a flatpak run --user --socket=x11 --env=GDK_BACKEND=x11 --env=LIBGL_ALWAYS_SOFTWARE=1 io.github.chewygander.FreeTV --ui-smoke
           sha256sum freeTV-Linux-x86_64.flatpak > SHA256SUMS.txt
       - name: Upload installable Flatpak
         uses: actions/upload-artifact@v4

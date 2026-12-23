@@ -14,6 +14,101 @@
   ],
   "modules": [
     {
+      "name": "libass",
+      "config-opts": [
+        "--disable-static",
+        "--enable-harfbuzz",
+        "--enable-fontconfig"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/libass/libass.git",
+          "tag": "0.17.5",
+          "commit": "4a05d8127f525943ebf45fdc6497c9e665947f0d"
+        }
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share/man",
+        "*.a",
+        "*.la"
+      ],
+      "post-install": [
+        "install -Dm644 COPYING /app/share/licenses/libass/COPYING"
+      ]
+    },
+    {
+      "name": "libplacebo",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Ddemos=false",
+        "-Dvulkan=disabled",
+        "-Dopengl=enabled",
+        "-Dshaderc=disabled",
+        "-Dglslang=disabled"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://code.videolan.org/videolan/libplacebo.git",
+          "tag": "v7.387.0",
+          "commit": "275f7dea27924cdd34ab2e6c20e448b6bc4fab65"
+        }
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share/man",
+        "*.a",
+        "*.la"
+      ],
+      "post-install": [
+        "install -Dm644 LICENSE /app/share/licenses/libplacebo/LICENSE"
+      ]
+    },
+    {
+      "name": "libmpv",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dcplayer=false",
+        "-Dlibmpv=true",
+        "-Dgpl=false",
+        "-Dbuild-date=false",
+        "-Dlua=disabled",
+        "-Djavascript=disabled",
+        "-Dplain-gl=enabled",
+        "-Dgl=enabled",
+        "-Dlibavdevice=enabled",
+        "-Ddrm=disabled",
+        "-Dwayland=disabled",
+        "-Dx11=disabled",
+        "-Dvaapi=auto",
+        "-Dvulkan=disabled",
+        "-Dpulse=enabled",
+        "-Dmanpage-build=disabled"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/mpv-player/mpv.git",
+          "tag": "v0.42.0",
+          "commit": "b0841e8c4d156b8403dc1876c4cbd9011eb583f3"
+        }
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share/man",
+        "*.a",
+        "*.la"
+      ],
+      "post-install": [
+        "install -Dm644 LICENSE.LGPL /app/share/licenses/libmpv/LICENSE.LGPL"
+      ]
+    },
+    {
       "name": "freetv",
       "buildsystem": "simple",
       "build-commands": [
@@ -25,7 +120,12 @@
         "install -Dm644 io.github.chewygander.FreeTV.metainfo.xml /app/share/metainfo/io.github.chewygander.FreeTV.metainfo.xml",
         "cd /app/share/freetv && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v"
       ],
-      "sources": [{ "type": "dir", "path": "app" }]
+      "sources": [
+        {
+          "type": "dir",
+          "path": "app"
+        }
+      ]
     }
   ]
 }

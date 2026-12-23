@@ -1,340 +1,322 @@
-"""GStreamer live-player backend with a GTK4 memory-texture video output."""
+"""Embedded libmpv + GTK4 GLArea, with no external player process."""
+import ctypes as C
 import threading
 import time
+
 import gi
-gi.require_version("Gdk","4.0")
-gi.require_version("Gst","1.0")
-gi.require_version("GstVideo","1.0")
-from gi.repository import Gdk, GLib, Gst, GstVideo
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib
 from .catalogue import LANG_CODES, web_url
 from .recovery import Recovery, MAX_RETRIES
 
-Gst.init(None)
-VIDEO_SINK = (
-    "videoconvert ! videoscale ! "
-    "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1,width=(int)[1,1920],height=(int)[1,1080] ! "
-    "appsink name=freetvsink emit-signals=true max-buffers=1 drop=true wait-on-eos=false sync=true"
-)
-TEXT_FLAG = 4
-BUFFERING_FLAG = 0x100
-SOFTWARE_FLAG = 0x1000  # GstPlayFlags.force-sw-decoders (playbin, not playbin3)
+P=C.c_void_p
+I=C.c_int
+S=C.c_char_p
+U=C.c_uint64
+class Param(C.Structure):
+    _fields_=[("type",I),("data",P)]
+class Event(C.Structure):
+    _fields_=[("event_id",I),("error",I),("reply_userdata",U),("data",P)]
+class EndFile(C.Structure):
+    _fields_=[("reason",I),("error",I),("playlist_entry_id",C.c_int64)]
+GetProc=C.CFUNCTYPE(P,P,S)
+Update=C.CFUNCTYPE(None,P)
+class GLInit(C.Structure):
+    _fields_=[("get_proc_address",GetProc),("get_proc_address_ctx",P)]
+class FBO(C.Structure):
+    _fields_=[("fbo",I),("w",I),("h",I),("internal_format",I)]
 
-def make_video_sink():
-    sink_bin=Gst.parse_bin_from_description(VIDEO_SINK,True)
-    appsink=sink_bin.get_by_name("freetvsink")
-    if appsink is None:
-        raise RuntimeError("GStreamer appsink not available")
-    return sink_bin, appsink
+def bind(library,name,result,*args):
+    f=getattr(library,name);f.restype=result;f.argtypes=args
+    return f
 
-def sample_pixels(sample):
-    caps=sample.get_caps()
-    info=GstVideo.VideoInfo.new_from_caps(caps)
-    if info is None or info.width<=0 or info.height<=0:
-        return None
-    buf=sample.get_buffer()
-    meta=getattr(GstVideo,"buffer_get_video_meta",lambda _:None)(buf)
-    stride=int(meta.stride[0] if meta else info.stride[0])
-    offset=int(meta.offset[0] if meta else info.offset[0])
-    ok,mapped=buf.map(Gst.MapFlags.READ)
-    if not ok:
-        return None
-    try:
-        row_bytes=info.width*4
-        last=offset+stride*(info.height-1)
-        if abs(stride)<row_bytes or min(offset,last)<0 or max(offset,last)+row_bytes>mapped.size:
-            return None
-        # Some decoder buffers omit padding after the final row or use a negative stride.
-        # Pack the visible RGBA pixels into a contiguous memory texture.
-        raw=memoryview(mapped.data)
-        if stride==row_bytes:
-            pixels=bytes(raw[offset:offset+row_bytes*info.height])
-        else:
-            pixels=b"".join(raw[offset+y*stride:offset+y*stride+row_bytes] for y in range(info.height))
-        raw.release()
-        stride=row_bytes
-    finally:
-        buf.unmap(mapped)
-    return info.width,info.height,stride,pixels
+class MPV:
+    def __init__(self):
+        self.lib=C.CDLL("libmpv.so.2")
+        signatures={
+            "mpv_create":(P,), "mpv_initialize":(I,P),
+            "mpv_set_option_string":(I,P,S,S), "mpv_set_property_string":(I,P,S,S),
+            "mpv_get_property_string":(P,P,S), "mpv_free":(None,P),
+            "mpv_command_async":(I,P,U,C.POINTER(S)),
+            "mpv_wait_event":(C.POINTER(Event),P,C.c_double),
+            "mpv_error_string":(S,I), "mpv_terminate_destroy":(None,P),
+            "mpv_render_context_create":(I,C.POINTER(P),P,C.POINTER(Param)),
+            "mpv_render_context_set_update_callback":(None,P,Update,P),
+            "mpv_render_context_update":(U,P),
+            "mpv_render_context_render":(I,P,C.POINTER(Param)),
+            "mpv_render_context_free":(None,P)
+        }
+        for name,(ret,*args) in signatures.items():
+            setattr(self,name,bind(self.lib,name,ret,*args))
+    def check(self,r):
+        if r<0:raise RuntimeError(self.mpv_error_string(r).decode(errors="replace"))
+    def core(self,options):
+        h=self.mpv_create()
+        if not h:raise RuntimeError("Could not create MPV")
+        try:
+            for k,v in options.items():self.check(self.mpv_set_option_string(h,k.encode(),str(v).encode()))
+            self.check(self.mpv_initialize(h))
+        except Exception:
+            self.mpv_terminate_destroy(h);raise
+        return h
+    def set(self,h,k,v):
+        return self.mpv_set_property_string(h,k.encode(),str(v).encode())
+    def get(self,h,k,default=""):
+        result=self.mpv_get_property_string(h,k.encode())
+        if not result:return default
+        try:return C.string_at(result).decode(errors="replace")
+        finally:self.mpv_free(result)
+    def command(self,h,*args):
+        array=(S*(len(args)+1))(*(str(a).encode() for a in args),None)
+        return self.mpv_command_async(h,0,array)
 
-def create_texture(frame):
-    w,h,stride,pixels=frame
-    return Gdk.MemoryTexture.new(w,h,Gdk.MemoryFormat.R8G8B8A8,GLib.Bytes.new(pixels),stride)
+def params(*values):
+    return (Param*(len(values)+1))(*(Param(k,C.cast(v,P)) for k,v in values),Param(0,None))
+
+def video_area():
+    area=Gtk.GLArea()
+    area.set_auto_render(False);area.set_has_depth_buffer(False)
+    area.set_required_version(3,2)
+    area.set_hexpand(True);area.set_vexpand(True)
+    return area
 
 class LivePlayer:
-    def __init__(self, frame_cb, status_cb):
-        self.frame_cb=frame_cb;self.status_cb=status_cb
-        self.pipeline=None;self.bus=None;self.watch_id=None
-        self.generation=0;self.lock=threading.Lock();self.pending=False
-        self.paused=False;self.selected_language="";self.audio_preferred=False
-        self.channel=None;self.recovery=Recovery();self.retry_id=None;self.watchdog_id=None
-        self.is_live=False;self.is_playing=False;self.buffering=False;self.live_buffering=False
-        self.volume_level=0.8;self.audio_track=None;self.subtitle_track=None
-    def start(self,channel,language,software=False):
-        if not web_url(channel.url):
-            self.status_cb("This stream address is invalid.");return
-        self.stop()
-        self.channel=channel;self.selected_language=language
-        self.recovery=Recovery(software=software)
-        self.audio_track=None;self.subtitle_track=None
-        self.watchdog_id=GLib.timeout_add_seconds(1,self._watchdog)
-        self._connect()
-    def reconnect(self,software=False):
-        if self.channel is None:return
-        if self.retry_id is not None:
-            GLib.source_remove(self.retry_id);self.retry_id=None
-        self._dispose_pipeline()
-        self.recovery=Recovery(software=software)
-        self._connect()
-    def _connect(self):
-        self.generation+=1;generation=self.generation
-        self.paused=False;self.audio_preferred=False
-        self.is_live=False;self.is_playing=False;self.buffering=False;self.live_buffering=False
-        self.recovery.begin(time.monotonic())
+    def __init__(self, area, frame_cb, status_cb, test=False):
+        self.area=area;self.frame_cb=frame_cb;self.status_cb=status_cb;self.test=test
+        self.api=None;self.core=None;self.context=P();self.dirty=threading.Event()
+        self.render_count=0;self.generation=0;self.channel=None;self.language=""
+        self.active=False;self.loading=False;self.started=False;self.loaded=False;self.paused=False
+        self.recovery=Recovery();self.retry_id=None;self.volume_level=0.8;self.fit="Fit"
+        self.last_probe=0;self.last_status="";self.has_video=False;self.frame_visible=False
+        self.audio_selected=None;self.sub_selected="no";self.audio_preferred=False
+        self.update_cb=Update(lambda _:self.dirty.set())
+        self.proc_cb=GetProc(self._get_proc)
+        self.gl=None;self.egl=None
+        area.connect("realize",self._realize);area.connect("unrealize",self._unrealize)
+        area.connect("render",self._render)
+        self.timer=GLib.timeout_add(10,self._tick)
+    def _status(self,message):
+        if message!=self.last_status:
+            self.last_status=message;self.status_cb(message)
+    def _get_proc(self,_,name):
         try:
-            p=Gst.ElementFactory.make("playbin","freetv-player")
-            if p is None:
-                raise RuntimeError("GStreamer playback plugins missing")
-            self.pipeline=p
-            sink,appsink=make_video_sink()
-            p.set_property("video-sink",sink)
-            p.set_property("uri",self.channel.url)
-            p.set_property("volume",self.volume_level)
-            flags=(int(p.get_property("flags"))&~TEXT_FLAG)|BUFFERING_FLAG
-            if self.recovery.software:flags|=SOFTWARE_FLAG
-            if self.subtitle_track is not None:flags|=TEXT_FLAG
-            p.set_property("flags",flags)
-            p.set_property("buffer-duration",3*Gst.SECOND)
-            p.connect("source-setup",self._source_setup,self.channel.headers.copy())
-            appsink.connect("new-sample",self._new_sample,generation)
-            self.bus=p.get_bus();self.bus.add_signal_watch()
-            self.watch_id=self.bus.connect("message",self._message,generation)
-            mode=" · software decoder" if self.recovery.software else ""
-            self.status_cb("Connecting…"+mode)
-            result=p.set_state(Gst.State.PAUSED)
-            self.is_live=result==Gst.StateChangeReturn.NO_PREROLL
-            if result==Gst.StateChangeReturn.FAILURE:
-                raise RuntimeError("Playback could not start")
-            result=p.set_state(Gst.State.PLAYING)
-            self.is_live |= result==Gst.StateChangeReturn.NO_PREROLL
-            if result==Gst.StateChangeReturn.FAILURE:
-                raise RuntimeError("Playback could not start")
-            GLib.timeout_add(1000,self.prefer_audio,generation)
-        except (GLib.Error,RuntimeError,TypeError,ValueError):
-            self._recover("Could not start playback")
-    def _source_setup(self,p,source,headers):
-        if source.find_property("user-agent") and headers.get("User-Agent"):
-            source.set_property("user-agent",headers["User-Agent"])
-        factory=source.get_factory()
-        if factory and factory.get_name()=="souphttpsrc" and source.find_property("timeout"):
-            source.set_property("timeout",15)
-    def _new_sample(self,sink,generation):
-        sample=sink.emit("pull-sample")
-        if sample is None:return Gst.FlowReturn.EOS
-        with self.lock:
-            if generation!=self.generation or self.pending:return Gst.FlowReturn.OK
-            self.pending=True
+            f=getattr(self.gl,name.decode(),None)
+            if f is not None:return C.cast(f,P).value
+            if self.egl:return self.egl.eglGetProcAddress(name)
+        except Exception:pass
+        return None
+    def _realize(self,area):
+        area.make_current()
+        if area.get_error():
+            self._status("OpenGL unavailable: "+str(area.get_error().code));return
         try:
-            data=sample_pixels(sample)
-        except Exception:
-            # A bad buffer must not leave frame delivery permanently locked.
-            data=None
-        GLib.idle_add(self._show_frame,generation,data)
-        return Gst.FlowReturn.OK
-    def _show_frame(self,generation,data):
-        if generation==self.generation:
+            self.api=MPV()
+            self.gl=C.CDLL("libGL.so.1")
+            self.gl_get=bind(self.gl,"glGetIntegerv",None,C.c_uint,C.POINTER(I))
+            self.gl_clear_color=bind(self.gl,"glClearColor",None,*([C.c_float]*4))
+            self.gl_clear=bind(self.gl,"glClear",None,C.c_uint)
             try:
-                if data:
-                    self.frame_cb(create_texture(data))
-                    self.recovery.frame(time.monotonic())
-            except (GLib.Error,ValueError,TypeError,RuntimeError):
-                pass
-            finally:
-                with self.lock:self.pending=False
-        return False
-    def _watchdog(self):
-        if self.pipeline is None:return True
-        video=self.pipeline.get_property("n-video")>0
-        now=time.monotonic()
-        if self.is_playing and not self.paused and not self.buffering:self.recovery.playing(now)
-        problem=self.recovery.problem(now,video,self.is_playing,self.paused)
-        if problem:self._recover(problem)
+                self.egl=C.CDLL("libEGL.so.1")
+                bind(self.egl,"eglGetProcAddress",P,S)
+            except OSError:self.egl=None
+            options={"config":"no","load-scripts":"no","ytdl":"no","terminal":"no",
+                "vo":"libmpv","ao":"null" if self.test else "pulse",
+                "video-sync":"audio","framedrop":"vo","hwdec":"auto-copy",
+                "cache":"yes","cache-secs":"8","demuxer-max-bytes":"48MiB",
+                "cache-pause":"yes","cache-pause-wait":"2","network-timeout":"15",
+                "keep-open":"no","idle":"yes","volume":str(int(self.volume_level*100)),
+                "sub-visibility":"yes","sid":"no","input-default-bindings":"no"}
+            self.core=self.api.core(options)
+            init=GLInit(self.proc_cb,None)
+            self.api.check(self.api.mpv_render_context_create(C.byref(self.context),self.core,
+                params((1,S(b"opengl")),(2,C.byref(init)))))
+            self.api.mpv_render_context_set_update_callback(self.context,self.update_cb,None)
+            self.set_fit(self.fit)
+            self.dirty.set()
+        except Exception as exc:
+            self._dispose()
+            self._status("MPV initialization failed: "+str(exc))
+    def _dispose(self):
+        if self.context:
+            self.api.mpv_render_context_free(self.context);self.context=P()
+        if self.core:
+            self.api.mpv_terminate_destroy(self.core);self.core=None
+    def _unrealize(self,area):
+        area.make_current();self._dispose()
+    def _render(self,area,_context):
+        if not self.context or not self.core:return True
+        try:
+            flags=self.api.mpv_render_context_update(self.context)
+            if not self.active:
+                self.gl_clear_color(0,0,0,1);self.gl_clear(0x4000);return True
+            fb=I();viewport=(I*4)()
+            self.gl_get(0x8CA6,C.byref(fb));self.gl_get(0x0BA2,viewport)
+            w,h=viewport[2],viewport[3]
+            if w<=0 or h<=0:return True
+            fbo=FBO(fb.value,w,h,0);flip=I(1);block=I(0)
+            self.api.check(self.api.mpv_render_context_render(self.context,
+                params((3,C.byref(fbo)),(4,C.byref(flip)),(12,C.byref(block)))))
+            if self.loaded and self.has_video and flags&1:
+                self.render_count+=1;self.recovery.frame(time.monotonic())
+                if not self.frame_visible:self.frame_visible=True;self.frame_cb(True)
+        except Exception:
+            self._status("MPV video rendering error")
         return True
+    def _set(self,k,v):
+        return self.api.set(self.core,k,v) if self.core else -1
+    def _get(self,k,default=""):
+        return self.api.get(self.core,k,default) if self.core else default
+    def set_fit(self,fit):
+        self.fit=fit if fit in ("Fit","Zoom","Stretch") else "Fit"
+        if self.core:
+            self._set("keepaspect","no" if self.fit=="Stretch" else "yes")
+            self._set("panscan","1" if self.fit=="Zoom" else "0")
+            self.dirty.set()
+    def start(self,channel,language,software=False):
+        if not web_url(channel.url):self._status("Invalid stream address");return
+        if not self.core:self._status("MPV video surface is not ready");return
+        self._cancel_retry();self.channel=channel;self.language=language
+        self.recovery=Recovery(software=software);self.audio_selected=None;self.sub_selected="no"
+        self._load(channel.url,channel.headers)
+    def _load(self,url,headers):
+        if not self.core:return
+        self.generation+=1;self.active=True;self.loading=True;self.started=False;self.loaded=False;self.paused=False
+        self.has_video=False;self.frame_visible=False;self.frame_cb(False)
+        self.recovery.begin(time.monotonic());self.audio_preferred=False
+        self._set("pause","no");self._set("hwdec","no" if self.recovery.software else "auto-copy")
+        self._set("user-agent",headers.get("User-Agent","freeTV"));self._set("sid",self.sub_selected)
+        self._set("aid",self.audio_selected or "auto")
+        self._status("Connecting… · MPV")
+        r=self.api.command(self.core,"loadfile",url,"replace")
+        if r<0:self._recover("MPV could not open stream")
+        self.dirty.set()
+    def start_test(self):
+        self.recovery=Recovery(software=True)
+        self._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
+    def _events(self):
+        while self.core:
+            e=self.api.mpv_wait_event(self.core,0).contents
+            if e.event_id==0:return
+            if not self.active:continue
+            if e.event_id==6:self.started=True
+            elif e.event_id==8 and self.started:
+                self.loaded=True;self.loading=False;self.recovery.playing(time.monotonic())
+                self.has_video=self._get("vid","no") not in ("no","0","")
+                self._status("Playing live · MPV")
+            elif e.event_id==7 and self.started and e.data:
+                end=C.cast(e.data,C.POINTER(EndFile)).contents
+                if end.reason in (0,4):
+                    reason="Stream ended" if end.reason==0 else "MPV playback error "+str(end.error)
+                    self._recover(reason)
+            elif e.event_id==5 and e.error<0 and self.loading:
+                self._recover("MPV command failed "+str(e.error))
+    def _tick(self):
+        if self.dirty.is_set():
+            self.dirty.clear();self.area.queue_render()
+        if not self.core:return True
+        now=time.monotonic()
+        if now-self.last_probe<0.12:return True
+        self.last_probe=now;self._events()
+        if not self.active:return True
+        buffering=self._get("paused-for-cache","no")=="yes"
+        self.recovery.buffering(buffering,now)
+        if self.loaded:
+            self.has_video=self._get("vid","no") not in ("no","0","")
+            if not self.audio_preferred:
+                self._prefer_audio()
+            if not self.paused and not buffering:
+                self.recovery.playing(now);self._status("Playing live · MPV")
+            elif buffering and not self.paused:self._status("Buffering… · MPV")
+        issue=self.recovery.problem(now,self.has_video,self.loaded,self.paused)
+        if issue:self._recover(issue)
+        return True
+    def _cancel_retry(self):
+        if self.retry_id is not None:GLib.source_remove(self.retry_id);self.retry_id=None
     def _recover(self,reason):
-        if self.channel is None or self.retry_id is not None:return
-        paused=self.paused
-        self._dispose_pipeline()
-        delay=None if paused else self.recovery.retry()
+        self.active=False;self.loaded=False;self.frame_visible=False;self.frame_cb(False)
+        if self.core:self.api.command(self.core,"stop")
+        self.dirty.set()
+        delay=self.recovery.retry() if self.channel and not self.paused else None
         if delay is None:
-            self.status_cb(reason+" · Select Reconnect to try again.")
+            self._status(reason+" · Select Reconnect")
             return
-        self.status_cb(f"{reason} · Reconnecting ({self.recovery.retries}/{MAX_RETRIES})…")
-        generation=self.generation
-        self.retry_id=GLib.timeout_add_seconds(delay,self._retry,generation)
-    def _retry(self,generation):
+        self._status(f"{reason} · Reconnecting ({self.recovery.retries}/{MAX_RETRIES})…")
+        self.retry_id=GLib.timeout_add_seconds(delay,self._retry)
+    def _retry(self):
         self.retry_id=None
-        if self.channel is not None and generation==self.generation:self._connect()
+        if self.channel:self._load(self.channel.url,self.channel.headers)
         return False
-    def _live_status(self):
-        return "Playing live · software" if self.recovery.software else "Playing live"
-    def _message(self,bus,msg,generation):
-        if generation!=self.generation or not self.pipeline:return
-        if msg.type==Gst.MessageType.ERROR:
-            error,_=msg.parse_error()
-            # Diagnostic domain/code only: no URL, credentials or raw debug text.
-            self._recover(f"GStreamer {error.domain} ({error.code})")
-        elif msg.type==Gst.MessageType.EOS:
-            self._recover("Stream ended")
-        elif msg.type==Gst.MessageType.STATE_CHANGED and msg.src==self.pipeline:
-            _,new,_=msg.parse_state_changed()
-            self.is_playing=new==Gst.State.PLAYING
-            if self.is_playing:
-                self.recovery.playing(time.monotonic())
-                if not self.paused and not self.buffering:self.status_cb(self._live_status())
-            elif new==Gst.State.PAUSED and self.paused:self.status_cb("Paused")
-        elif msg.type==Gst.MessageType.BUFFERING:
-            percent=msg.parse_buffering()
-            mode,*_=msg.parse_buffering_stats()
-            self.live_buffering=self.is_live or mode==Gst.BufferingMode.LIVE
-            was=self.buffering;self.buffering=percent<100
-            self.recovery.buffering(self.buffering,time.monotonic())
-            if not self.paused:
-                if not self.live_buffering and was!=self.buffering:
-                    self.pipeline.set_state(Gst.State.PAUSED if self.buffering else Gst.State.PLAYING)
-                self.status_cb(f"Buffering {percent}%" if self.buffering else self._live_status())
-        elif msg.type==Gst.MessageType.CLOCK_LOST and not self.paused and not self.buffering:
-            self.pipeline.set_state(Gst.State.PAUSED)
-            self.pipeline.set_state(Gst.State.PLAYING)
-        elif msg.type==Gst.MessageType.LATENCY:
-            self.pipeline.recalculate_latency()
-    def prefer_audio(self,generation):
-        p=self.pipeline
-        if generation!=self.generation or p is None or self.audio_preferred:return False
-        if time.monotonic()-self.recovery.started>40:return False
-        if self.subtitle_track is not None and p.get_property("n-text")>self.subtitle_track:
-            p.set_property("current-text",self.subtitle_track)
-        if self.audio_track is not None and p.get_property("n-audio")>self.audio_track:
-            p.set_property("current-audio",self.audio_track);self.audio_preferred=True;return False
-        wanted=set(LANG_CODES.get(self.selected_language,"").split(","))
-        count=p.get_property("n-audio")
-        if not wanted or wanted=={""}:return False
-        if count<=0:return True
-        for i in range(count):
-            tags=p.emit("get-audio-tags",i)
-            if tags:
-                ok,code=tags.get_string(Gst.TAG_LANGUAGE_CODE)
-                if ok and code.lower() in wanted:
-                    p.set_property("current-audio",i);break
+    def reconnect(self,software=False):
+        if self.channel:
+            self._cancel_retry();self.recovery=Recovery(software=software)
+            self._load(self.channel.url,self.channel.headers)
+    def _tracks(self,kind):
+        rows=[]
+        try:n=min(100,int(self._get("track-list/count","0")))
+        except ValueError:n=0
+        for i in range(n):
+            prefix=f"track-list/{i}/"
+            if self._get(prefix+"type")==kind:
+                tid=self._get(prefix+"id")
+                if tid:rows.append((tid,self._get(prefix+"lang")))
+        return rows
+    def _prefer_audio(self):
+        if self.audio_selected:
+            self._set("aid",self.audio_selected);self.audio_preferred=True;return
+        rows=self._tracks("audio")
+        if not rows:return
+        wanted=set(LANG_CODES.get(self.language,"").split(","))
+        for tid,lang in rows:
+            if lang and lang.lower() in wanted:
+                self._set("aid",tid);break
         self.audio_preferred=True
-        return False
     def toggle_pause(self):
-        if not self.pipeline:return
-        self.paused=not self.paused
-        if not self.paused:
-            self.recovery.begin(time.monotonic())
-            if self.buffering:self.recovery.buffering(True,time.monotonic())
-        self.pipeline.set_state(Gst.State.PAUSED if self.paused or (self.buffering and not self.live_buffering) else Gst.State.PLAYING)
+        if not self.active:return
+        self.paused=not self.paused;self._set("pause","yes" if self.paused else "no")
+        if not self.paused:self.recovery.begin(time.monotonic())
+        self._status("Paused" if self.paused else "Playing live · MPV")
     def cycle_audio(self):
-        p=self.pipeline
-        if p is None:return "No active stream"
-        n=p.get_property("n-audio")
-        if not n:return "No audio tracks listed"
-        self.audio_preferred=True
-        i=(p.get_property("current-audio")+1)%n
-        p.set_property("current-audio",i)
-        self.audio_track=i
-        tags=p.emit("get-audio-tags",i)
-        code=""
-        if tags:
-            ok,code=tags.get_string(Gst.TAG_LANGUAGE_CODE)
-            if not ok:code=""
-        return f"Audio {i+1}/{n}"+(f" · {code}" if code else "")
+        rows=self._tracks("audio")
+        if not rows:return "No audio tracks listed"
+        ids=[x[0] for x in rows];current=self._get("aid")
+        i=(ids.index(current)+1)%len(ids) if current in ids else 0
+        self.audio_selected=ids[i];self.audio_preferred=True;self._set("aid",ids[i])
+        return f"Audio {i+1}/{len(ids)}"+(" · "+rows[i][1] if rows[i][1] else "")
     def cycle_subs(self):
-        p=self.pipeline
-        if p is None:return "No active stream"
-        n=p.get_property("n-text")
-        if not n:return "No subtitle tracks listed"
-        flags=int(p.get_property("flags"))
-        current=p.get_property("current-text") if flags&TEXT_FLAG else -1
-        next_track=current+1
-        if next_track>=n:
-            p.set_property("flags",flags&~TEXT_FLAG);self.subtitle_track=None;return "Subtitles off"
-        p.set_property("flags",flags|TEXT_FLAG)
-        p.set_property("current-text",next_track)
-        self.subtitle_track=next_track
-        return f"Subtitles {next_track+1}/{n}"
+        rows=self._tracks("sub")
+        if not rows:return "No subtitle tracks listed"
+        ids=["no"]+[x[0] for x in rows];current=self._get("sid","no")
+        i=(ids.index(current)+1)%len(ids) if current in ids else 1
+        self.sub_selected=ids[i];self._set("sid",ids[i])
+        return f"Subtitles {i}/{len(rows)}" if i else "Subtitles off"
     def volume(self,value):
-        self.volume_level=value
-        if self.pipeline:self.pipeline.set_property("volume",value)
-    def _dispose_pipeline(self):
-        self.generation+=1
-        with self.lock:self.pending=False
-        if self.bus:
-            if self.watch_id:self.bus.disconnect(self.watch_id)
-            self.bus.remove_signal_watch()
-        if self.pipeline:self.pipeline.set_state(Gst.State.NULL)
-        self.pipeline=self.bus=self.watch_id=None;self.paused=False
-        self.is_playing=False;self.buffering=False;self.live_buffering=False
-        self.frame_cb(None)
+        self.volume_level=value;self._set("volume",int(value*100))
     def stop(self):
-        if self.retry_id is not None:
-            GLib.source_remove(self.retry_id);self.retry_id=None
-        if self.watchdog_id is not None:
-            GLib.source_remove(self.watchdog_id);self.watchdog_id=None
-        self.channel=None
-        self._dispose_pipeline()
+        self._cancel_retry();self.channel=None;self.generation+=1
+        self.active=False;self.loaded=False;self.frame_visible=False
+        if self.core:self.api.command(self.core,"stop")
+        self.frame_cb(False);self.dirty.set()
     def close(self):
         self.stop()
+        if self.timer:GLib.source_remove(self.timer);self.timer=None
+        if self.area.get_realized():self.area.make_current()
+        self._dispose()
 
 def self_test():
-    # Tests run in the finished Flatpak against its own GStreamer runtime.
-    for plugin in ("playbin","videotestsrc","videoconvert","videoscale","appsink"):
-        assert Gst.ElementFactory.find(plugin),plugin+" missing"
-    playbin=Gst.ElementFactory.make("playbin")
-    video_sink,_=make_video_sink()
-    playbin.set_property("video-sink",video_sink)
-    playbin.set_property("flags",int(playbin.get_property("flags"))&~TEXT_FLAG)
-    pipe=Gst.parse_launch("videotestsrc num-buffers=1 ! videoconvert ! video/x-raw,format=RGBA,width=320,height=180 ! appsink name=sink sync=false")
-    sink=pipe.get_by_name("sink")
-    pipe.set_state(Gst.State.PLAYING)
+    api=MPV()
+    h=api.core({"config":"no","terminal":"no","vo":"null","ao":"null","idle":"yes",
+        "load-scripts":"no","ytdl":"no","hwdec":"no"})
     try:
-        sample=sink.emit("try-pull-sample",5*Gst.SECOND)
-        assert sample is not None,"No synthetic video frame received"
-        pixels=sample_pixels(sample);assert pixels and pixels[:2]==(320,180)
-        tex=create_texture(pixels);assert tex.get_width()==320
-        print("GStreamer synthetic video frame and GTK texture verified.")
-        print("HLS demuxer:",bool(Gst.ElementFactory.find("hlsdemux2") or Gst.ElementFactory.find("hlsdemux")))
-        print("H264 decoder:",bool(Gst.ElementFactory.find("avdec_h264") or Gst.ElementFactory.find("openh264dec")))
-    finally:
-        pipe.set_state(Gst.State.NULL)
-
-    # Real sink + streaming-thread callbacks across multiple frames instead of a single still.
-    frames=[]
-    player=LivePlayer(lambda texture:frames.append(texture) if texture is not None else None,lambda _:None)
-    pipeline=Gst.Pipeline.new("frame-test")
-    source=Gst.ElementFactory.make("videotestsrc")
-    source.set_property("is-live",True)
-    source.set_property("num-buffers",30)
-    capsfilter=Gst.ElementFactory.make("capsfilter")
-    capsfilter.set_property("caps",Gst.Caps.from_string("video/x-raw,width=320,height=180,framerate=15/1"))
-    output,sink=make_video_sink()
-    for element in (source,capsfilter,output):pipeline.add(element)
-    assert source.link(capsfilter) and capsfilter.link(output)
-    sink.connect("new-sample",player._new_sample,player.generation)
-    context=GLib.MainContext.default()
-    pipeline.set_state(Gst.State.PLAYING)
-    try:
-        deadline=time.monotonic()+8
-        while len(frames)<5 and time.monotonic()<deadline:
-            while context.pending():context.iteration(False)
-            time.sleep(0.01)
-        assert len(frames)>=5,"Video frames did not continue updating"
-        assert player.recovery.last_frame is not None
-        old_generation=player.generation
-        player.generation+=1
-        before=len(frames)
-        player._show_frame(old_generation,(1,1,4,b"\x00"*4))
-        assert len(frames)==before,"Stale video frame crossed a channel change"
-        print("Continuous GTK video frame delivery and generation guard verified.")
-    finally:
-        pipeline.set_state(Gst.State.NULL)
-        player.close()
+        api.check(api.command(h,"loadfile","av://lavfi:testsrc2=size=320x180:rate=30","replace"))
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
+            e=api.mpv_wait_event(h,0.1).contents
+            if e.event_id==7:raise RuntimeError("MPV synthetic playback ended prematurely")
+            pos=api.get(h,"time-pos","0")
+            try:
+                if float(pos)>0.35:
+                    print("libmpv decoded and advanced synthetic video:",api.get(h,"mpv-version"))
+                    return
+            except ValueError:pass
+        raise RuntimeError("libmpv playback self-test timed out")
+    finally:api.mpv_terminate_destroy(h)
