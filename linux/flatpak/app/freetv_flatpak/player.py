@@ -54,7 +54,9 @@ class MPV:
         h=self.mpv_create()
         if not h:raise RuntimeError("Could not create MPV")
         try:
-            for k,v in options.items():self.check(self.mpv_set_option_string(h,k.encode(),str(v).encode()))
+            for k,v in options.items():
+                result=self.mpv_set_option_string(h,k.encode(),str(v).encode())
+                if result<0:raise RuntimeError(f"MPV option {k}: {self.mpv_error_string(result).decode()}")
             self.check(self.mpv_initialize(h))
         except Exception:
             self.mpv_terminate_destroy(h);raise
@@ -119,7 +121,7 @@ class LivePlayer:
                 self.egl=C.CDLL("libEGL.so.1")
                 bind(self.egl,"eglGetProcAddress",P,S)
             except OSError:self.egl=None
-            options={"config":"no","load-scripts":"no","ytdl":"no","terminal":"no",
+            options={"config":"no","terminal":"no",
                 "vo":"libmpv","ao":"null" if self.test else "pulse",
                 "video-sync":"audio","framedrop":"vo","hwdec":"auto-copy",
                 "cache":"yes","cache-secs":"8","demuxer-max-bytes":"48MiB",
@@ -305,7 +307,7 @@ class LivePlayer:
 def self_test():
     api=MPV()
     h=api.core({"config":"no","terminal":"no","vo":"null","ao":"null","idle":"yes",
-        "load-scripts":"no","ytdl":"no","hwdec":"no"})
+        "hwdec":"no"})
     try:
         api.check(api.command(h,"loadfile","av://lavfi:testsrc2=size=320x180:rate=30","replace"))
         deadline=time.monotonic()+10
