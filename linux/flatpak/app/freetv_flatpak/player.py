@@ -1,5 +1,6 @@
 """Embedded libmpv + GTK4 GLArea, with no external player process."""
 import ctypes as C
+import locale
 import threading
 import time
 
@@ -8,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 from .catalogue import LANG_CODES, web_url
 from .recovery import Recovery, MAX_RETRIES
+from .mpv_locale import create_mpv_handle, use_non_c_test_locale
 
 P=C.c_void_p
 I=C.c_int
@@ -51,8 +53,8 @@ class MPV:
     def check(self,r):
         if r<0:raise RuntimeError(self.mpv_error_string(r).decode(errors="replace"))
     def core(self,options):
-        h=self.mpv_create()
-        if not h:raise RuntimeError("Could not create MPV")
+        h=create_mpv_handle(self.mpv_create)
+        if not h:raise RuntimeError("Could not create MPV (numeric locale: "+locale.setlocale(locale.LC_NUMERIC)+")")
         try:
             for k,v in options.items():
                 result=self.mpv_set_option_string(h,k.encode(),str(v).encode())
@@ -305,10 +307,14 @@ class LivePlayer:
         self._dispose()
 
 def self_test():
+    previous=use_non_c_test_locale()
+    print('MPV locale regression: starting numeric locale:',previous or 'non-C locale unavailable in test runtime')
     api=MPV()
     h=api.core({"config":"no","terminal":"no","vo":"null","ao":"null","idle":"yes",
         "hwdec":"no"})
     try:
+        assert locale.setlocale(locale.LC_NUMERIC)=="C"
+        print("MPV numeric locale normalized to C before handle creation.")
         api.check(api.command(h,"loadfile","av://lavfi:testsrc2=size=320x180:rate=30","replace"))
         deadline=time.monotonic()+10
         while time.monotonic()<deadline:
@@ -322,3 +328,4 @@ def self_test():
             except ValueError:pass
         raise RuntimeError("libmpv playback self-test timed out")
     finally:api.mpv_terminate_destroy(h)
+

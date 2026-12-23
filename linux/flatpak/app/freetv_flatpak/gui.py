@@ -14,6 +14,7 @@ from gi.repository import Gtk, Gdk, Gio, GLib, Pango
 from .catalogue import (ALL, MODES, LanguageIndex, atomic_bytes, download, get_guides,
                         get_playlist, read_json, parse_m3u)
 from .player import LivePlayer, self_test, video_area
+from .mpv_locale import use_non_c_test_locale
 
 ID="io.github.chewygander.FreeTV"
 PAGE=120
@@ -515,7 +516,7 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.0 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.1 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via embedded libmpv. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()
@@ -535,6 +536,9 @@ class App(Gtk.Application):
         if self.win:self.win.present();return
         provider=Gtk.CssProvider();provider.load_from_bytes(GLib.Bytes.new(CSS))
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(),provider,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        if self.smoke:
+            chosen=use_non_c_test_locale()
+            print('GTK startup numeric locale:',chosen or 'non-C locale unavailable in test runtime')
         self.win=Window(self,self.smoke)
         for name,key,fun in [
             ("refresh","F5",self.win.refresh),("search","<Control>f",self.win.search.grab_focus),
