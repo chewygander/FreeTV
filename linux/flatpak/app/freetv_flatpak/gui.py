@@ -88,6 +88,7 @@ class Window(Gtk.ApplicationWindow):
         self.guide_executor=ThreadPoolExecutor(max_workers=2)
         self.image_executor=ThreadPoolExecutor(max_workers=5)
         self.fullscreen_active=False;self.hide_controls_id=None
+        self.full_pointer=None
         self.build()
         self.player=LivePlayer(self.picture,self.draw_frame,self.playback_status,test=smoke)
         self.player.set_fit(selected(self.size))
@@ -211,7 +212,13 @@ class Window(Gtk.ApplicationWindow):
         actions.append(btn("Exit fullscreen · Esc",self.fullscreen,"active"))
         self.preview.add_overlay(self.full_controls)
         self.preview.set_measure_overlay(self.full_controls,False)
-        motion=Gtk.EventControllerMotion();motion.connect("motion",lambda *_:self.show_full_controls());self.preview.add_controller(motion)
+        # Use stable window coordinates: showing/hiding overlay children can
+        # generate stationary pointer events as GTK repicks the target.
+        motion=Gtk.EventControllerMotion()
+        motion.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        motion.connect("motion",self.full_pointer_moved)
+        motion.connect("enter",self.full_pointer_moved)
+        self.add_controller(motion)
         keys=Gtk.EventControllerKey();keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed",self.full_key_pressed);self.add_controller(keys)
         self.full_controls.set_visible(False)
@@ -220,6 +227,14 @@ class Window(Gtk.ApplicationWindow):
     def full_size_changed(self,*_):
         if self.size.get_selected()!=self.full_size.get_selected():
             self.size.set_selected(self.full_size.get_selected())
+        if self.fullscreen_active:self.show_full_controls()
+    def full_pointer_moved(self,_controller,x,y):
+        previous=self.full_pointer
+        # Ignore duplicate events and tiny pointer jitter; accumulate
+        # movement relative to the last accepted position.
+        if previous is not None and (x-previous[0])**2+(y-previous[1])**2<16:
+            return
+        self.full_pointer=(x,y)
         if self.fullscreen_active:self.show_full_controls()
     def full_clicked(self,_gesture,n,_x,_y):
         if n==2:self.fullscreen()
@@ -232,13 +247,14 @@ class Window(Gtk.ApplicationWindow):
     def show_full_controls(self):
         if not self.fullscreen_active:return
         if self.hide_controls_id is not None:GLib.source_remove(self.hide_controls_id)
-        self.full_controls.set_visible(True)
-        self.picture.set_cursor_from_name("default")
+        if not self.full_controls.get_visible():
+            self.full_controls.set_visible(True)
+            self.preview.set_cursor_from_name("default")
         self.hide_controls_id=GLib.timeout_add(3000,self.hide_full_controls)
     def hide_full_controls(self):
         self.hide_controls_id=None
         self.full_controls.set_visible(False)
-        if self.fullscreen_active:self.picture.set_cursor_from_name("none")
+        if self.fullscreen_active:self.preview.set_cursor_from_name("none")
         return False
     def show_fullscreen_view(self,active):
         self.fullscreen_active=active
@@ -254,7 +270,7 @@ class Window(Gtk.ApplicationWindow):
         else:
             self.right.remove_css_class("fullscreen-video");self.right.add_css_class("panel")
             self.preview.add_css_class("screen")
-            self.picture.set_cursor_from_name("default")
+            self.preview.set_cursor_from_name("default")
         self.picture.queue_render()
         if active:
             self.full_title.set_label(self.playing.name if self.playing else "Live TV")
@@ -282,15 +298,35 @@ class Window(Gtk.ApplicationWindow):
                 assert self.picture.get_realized() and self.full_controls.get_visible()
                 for i,fit in ((2,"Stretch"),(1,"Zoom"),(0,"Fit")):
                     self.full_size.set_selected(i);assert self.player.fit==fit
-                GLib.source_remove(self.hide_controls_id);self.hide_full_controls()
-                assert not self.full_controls.get_visible()
-                self.show_full_controls();assert self.full_controls.get_visible()
+                self.full_pointer_moved(None,100,100)
+                self.smoke_timer=self.hide_controls_id
+                self.smoke_hidden_by=time.monotonic()+4.5
                 self.smoke_frames=self.player.render_count;self.smoke_phase=2;return True
             if self.smoke_phase==2:
-                if self.player.render_count<self.smoke_frames+6:return True
+                # Exercise the actual timeout even while stationary events
+                # continue to arrive, rather than calling hide directly.
+                self.full_pointer_moved(None,100,100)
+                self.full_pointer_moved(None,101,100)
+                if self.full_controls.get_visible():
+                    assert self.hide_controls_id==self.smoke_timer
+                    assert time.monotonic()<self.smoke_hidden_by,"Fullscreen controls did not auto-hide"
+                    return True
+                assert self.hide_controls_id is None
+                assert self.player.render_count>=self.smoke_frames+6
+                self.full_pointer_moved(None,100,100)
+                assert not self.full_controls.get_visible()
+                self.full_pointer_moved(None,120,100)
+                assert self.full_controls.get_visible()
+                self.smoke_phase=3;self.smoke_hidden_by=time.monotonic()+4.5;return True
+            if self.smoke_phase==3:
+                self.full_pointer_moved(None,120,100)
+                if self.full_controls.get_visible():
+                    assert time.monotonic()<self.smoke_hidden_by
+                    return True
+                print("Fullscreen controls auto-hide on real timeout, ignore stationary pointer events, and reappear on movement.")
                 assert self.full_key_pressed(None,Gdk.KEY_Escape,0,0)
                 assert self.left.get_visible() and self.head.get_visible()
-                self.smoke_frames=self.player.render_count;self.smoke_phase=3;return True
+                self.smoke_frames=self.player.render_count;self.smoke_phase=4;return True
             if self.player.render_count<self.smoke_frames+6:return True
             assert self.player.generation==self.smoke_generation and self.player.context.value==self.smoke_context
             assert self.player.fit=="Fit" and self.picture.get_realized()
@@ -516,7 +552,7 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.1 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.2 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via embedded libmpv. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()

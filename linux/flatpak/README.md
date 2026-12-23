@@ -18,11 +18,11 @@ After installing, open freeTV in your application menu or use:
 
 The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
 
-## Embedded MPV playback (1.1.1)
+## Embedded MPV playback (1.1.2)
 
 The numeric locale is normalized before creating libmpv, preventing initialization failures on localized Linux desktops without changing the application language or saved preferences.
 
-Double-click the video or press F11 to open a dedicated video-only fullscreen view. Move the pointer to reveal the controls; they hide after three seconds. Escape or double-click returns to the mini player without reopening the stream. Fit, Zoom and Stretch apply in both layouts.
+Double-click the video or press F11 to open a dedicated video-only fullscreen view. Move the pointer to reveal the controls; they hide after three seconds of inactivity, even if GTK generates repeated motion events at the same pointer position. Escape or double-click returns to the mini player without reopening the stream. Fit, Zoom and Stretch apply in both layouts.
 
 If video stops arriving or libmpv reports a playback error, freeTV now attempts to reconnect to the same channel automatically. Retries are bounded and switch to software decoding. You can also use **Reconnect** or select **Software decode** before playing or reconnecting; software decoding may use more CPU. Buffering is handled without resuming a user-paused stream. The status line shows a diagnostic error domain/code without stream credentials.
 
