@@ -18,13 +18,17 @@ After installing, open freeTV in your application menu or use:
 
 The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
 
-## Embedded MPV playback (1.1.3)
+## Embedded MPV playback (1.1.4)
 
 The numeric locale is normalized before creating libmpv, preventing initialization failures on localized Linux desktops without changing the application language or saved preferences.
 
 Double-click the video or press F11 to open a dedicated video-only fullscreen view. Move the pointer to reveal the controls; they hide after three seconds of inactivity, even if GTK generates repeated motion events at the same pointer position. Escape or double-click returns to the mini player without reopening the stream. Fit, Zoom and Stretch apply in both layouts.
 
 If video stops arriving or libmpv reports a playback error, freeTV now attempts to reconnect to the same channel automatically. Retries are bounded and preserve the selected decoder (including GPU-only modes). You can also use **Reconnect** or select **Software decode** before playing or reconnecting; software decoding may use more CPU. Buffering is handled without resuming a user-paused stream. The status line shows a diagnostic error domain/code without stream credentials.
+
+For older Intel Chromebooks, choose **Low-power Intel mode** and press Reconnect. It uses VA-API copy-back and lightweight scaling, avoiding extra GPU rendering passes. Normal modes restore MPV's original scaling settings. The status line displays actual decoding mode, software OpenGL (if detected), render FPS, source FPS when reported, and cumulative MPV video-output drops. Render FPS counts new frames drawn by the embedded surface, not physical display refresh. The low-power mode trades some scaling quality for lower load and does not guarantee smooth playback on every codec or machine.
+
+Frame updates are now scheduled directly from MPV notifications, and frequently changing playback properties are observed asynchronously instead of blocking the GUI with repeated property requests. The GTK smoke test exercises this rendering path with synthetic CPU-decoded video; real Intel GPU playback requires physical hardware.
 
 ## Features
 

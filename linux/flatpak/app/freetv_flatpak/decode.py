@@ -3,6 +3,7 @@ MODES = {
     "auto": ("GPU preferred", "vaapi,vaapi-copy,auto", False),
     "vaapi": ("Intel / VA-API only", "vaapi,vaapi-copy", True),
     "vaapi-copy": ("VA-API copy-back only", "vaapi-copy", True),
+    "intel-low": ("Low-power Intel mode", "vaapi-copy", True),
     "software": ("Software decode (CPU)", "no", False),
 }
 MODE_IDS = tuple(MODES)
@@ -33,3 +34,26 @@ def decoder_label(current, video=True):
 
 def is_software_gl(renderer):
     return any(x in (renderer or "").lower() for x in ("llvmpipe", "softpipe", "swrast", "software rasterizer"))
+
+# Use cheap GPU scaling and avoid extra passes on older integrated GPUs.
+LOW_POWER_RENDER = {
+    "scale": "bilinear", "cscale": "bilinear", "dscale": "bilinear",
+    "correct-downscaling": "no", "linear-downscaling": "no",
+    "sigmoid-upscaling": "no", "deband": "no", "interpolation": "no",
+}
+
+def render_options(mode, defaults):
+    return LOW_POWER_RENDER.copy() if mode_id(mode) == "intel-low" else defaults.copy()
+
+def video_stats(render_fps, dropped, source_fps):
+    def number(value):
+        try:
+            n = float(value)
+            return n if 0 <= n < 1e12 else None
+        except (ValueError, TypeError):
+            return None
+    parts = [f"Render {render_fps:.0f} fps"]
+    fps, drops = number(source_fps), number(dropped)
+    if fps: parts.append(f"source {fps:.0f} fps")
+    if drops is not None: parts.append(f"{int(drops)} dropped")
+    return " · ".join(parts)

@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 from .catalogue import LANG_CODES, web_url
 from .recovery import Recovery, MAX_RETRIES
-from .decode import mode_id, decoder_options, decoder_label, gpu_required, is_software_gl
+from .decode import mode_id, decoder_options, decoder_label, gpu_required, is_software_gl, LOW_POWER_RENDER, render_options, video_stats
 from .mpv_locale import create_mpv_handle, use_non_c_test_locale
 
 P=C.c_void_p
@@ -20,6 +20,8 @@ class Param(C.Structure):
     _fields_=[("type",I),("data",P)]
 class Event(C.Structure):
     _fields_=[("event_id",I),("error",I),("reply_userdata",U),("data",P)]
+class Property(C.Structure):
+    _fields_=[("name",S),("format",I),("data",P)]
 class EndFile(C.Structure):
     _fields_=[("reason",I),("error",I),("playlist_entry_id",C.c_int64)]
 GetProc=C.CFUNCTYPE(P,P,S)
@@ -42,6 +44,7 @@ class MPV:
             "mpv_get_property_string":(P,P,S), "mpv_free":(None,P),
             "mpv_command_async":(I,P,U,C.POINTER(S)),
             "mpv_wait_event":(C.POINTER(Event),P,C.c_double),
+            "mpv_observe_property":(I,P,U,S,I),
             "mpv_error_string":(S,I), "mpv_terminate_destroy":(None,P),
             "mpv_render_context_create":(I,C.POINTER(P),P,C.POINTER(Param)),
             "mpv_render_context_set_update_callback":(None,P,Update,P),
@@ -88,19 +91,32 @@ def video_area():
 class LivePlayer:
     def __init__(self, area, frame_cb, status_cb, test=False):
         self.area=area;self.frame_cb=frame_cb;self.status_cb=status_cb;self.test=test
-        self.api=None;self.core=None;self.context=P();self.dirty=threading.Event()
+        self.api=None;self.core=None;self.context=P();self.render_lock=threading.Lock();self.render_pending=False;self.closed=False
         self.render_count=0;self.generation=0;self.channel=None;self.language=""
         self.active=False;self.loading=False;self.started=False;self.loaded=False;self.paused=False
         self.recovery=Recovery();self.retry_id=None;self.volume_level=0.8;self.fit="Fit"
-        self.last_probe=0;self.last_status="";self.has_video=False;self.frame_visible=False
+        self.last_status="";self.has_video=False;self.frame_visible=False
         self.audio_selected=None;self.sub_selected="no";self.audio_preferred=False
         self.decoder_mode="auto";self.cpu_since=None;self.gl_renderer=""
-        self.update_cb=Update(lambda _:self.dirty.set())
+        self.observed={};self.render_defaults={};self.render_low=False
+        self.stats_at=0;self.stats_count=0;self.stats_text="";self.audio_probe=0
+        self.update_cb=Update(lambda _:self._request_render())
         self.proc_cb=GetProc(self._get_proc)
         self.gl=None;self.egl=None
         area.connect("realize",self._realize);area.connect("unrealize",self._unrealize)
         area.connect("render",self._render)
-        self.timer=GLib.timeout_add(10,self._tick)
+        self.timer=GLib.timeout_add(50,self._tick)
+    def _request_render(self):
+        # Called from mpv's worker threads; coalesce pending GTK redraws.
+        with self.render_lock:
+            if self.closed or self.render_pending:return
+            self.render_pending=True
+        GLib.idle_add(self._queue_render,priority=GLib.PRIORITY_HIGH_IDLE)
+    def _queue_render(self):
+        with self.render_lock:self.render_pending=False
+        if not self.closed and self.context and self.area.get_realized():
+            self.area.queue_render()
+        return False
     def _status(self,message):
         if message!=self.last_status:
             self.last_status=message;self.status_cb(message)
@@ -135,12 +151,17 @@ class LivePlayer:
                 "keep-open":"no","idle":"yes","volume":str(int(self.volume_level*100)),
                 "sub-visibility":"yes","sid":"no","input-default-bindings":"no"}
             self.core=self.api.core(options)
+            self.observed.clear()
+            for index,key in enumerate(("vid","paused-for-cache","hwdec-current","frame-drop-count","container-fps"),1):
+                self.api.check(self.api.mpv_observe_property(self.core,index,key.encode(),1))
+            self.render_defaults={k:self._get("options/"+k) for k in LOW_POWER_RENDER}
+            self.render_low=False
             init=GLInit(self.proc_cb,None)
             self.api.check(self.api.mpv_render_context_create(C.byref(self.context),self.core,
                 params((1,S(b"opengl")),(2,C.byref(init)))))
             self.api.mpv_render_context_set_update_callback(self.context,self.update_cb,None)
             self.set_fit(self.fit)
-            self.dirty.set()
+            self._request_render()
         except Exception as exc:
             self._dispose()
             self._status("MPV initialization failed: "+str(exc))
@@ -179,7 +200,7 @@ class LivePlayer:
         if self.core:
             self._set("keepaspect","no" if self.fit=="Stretch" else "yes")
             self._set("panscan","1" if self.fit=="Zoom" else "0")
-            self.dirty.set()
+            self._request_render()
     def start(self,channel,language,decoder="auto"):
         if not web_url(channel.url):self._status("Invalid stream address");return
         if not self.core:self._status("MPV video surface is not ready");return
@@ -192,8 +213,20 @@ class LivePlayer:
         self.generation+=1;self.active=True;self.loading=True;self.started=False;self.loaded=False;self.paused=False
         self.has_video=False;self.frame_visible=False;self.frame_cb(False)
         self.recovery.begin(time.monotonic());self.audio_preferred=False;self.cpu_since=None
+        self.audio_probe=0;self.stats_at=0;self.stats_count=self.render_count;self.stats_text=""
+        low=self.decoder_mode=="intel-low"
+        if low!=self.render_low:
+            # Restore the actual MPV defaults on returning to normal modes.
+            for key,value in render_options(self.decoder_mode,self.render_defaults).items():
+                if not value or self._set("options/"+key,value)<0:
+                    self.active=False;self.loading=False
+                    self._status("MPV rendering option unavailable · "+key)
+                    self.api.command(self.core,"stop");return
+            self.render_low=low
         self._set("pause","no")
-        for key,value in decoder_options(self.decoder_mode).items():
+        # CI uses a synthetic CPU-decoded source to exercise the same low-power renderer.
+        decode=decoder_options("software" if self.test else self.decoder_mode)
+        for key,value in decode.items():
             if self._set(key,value)<0:
                 self.active=False;self.loading=False
                 self._status("MPV decoder option unavailable · Select another decoder")
@@ -203,19 +236,25 @@ class LivePlayer:
         self._status("Connecting… · MPV")
         r=self.api.command(self.core,"loadfile",url,"replace")
         if r<0:self._recover("MPV could not open stream")
-        self.dirty.set()
+        self._request_render()
     def start_test(self):
-        self.decoder_mode="software";self.recovery=Recovery(software=True)
-        self._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
+        self.decoder_mode="intel-low";self.recovery=Recovery(software=True)
+        self._load("av://lavfi:testsrc2=size=640x360:rate=30",{})
     def _events(self):
         while self.core:
             e=self.api.mpv_wait_event(self.core,0).contents
             if e.event_id==0:return
+            if e.event_id==22 and e.data:
+                prop=C.cast(e.data,C.POINTER(Property)).contents
+                if prop.name:
+                    value=C.cast(prop.data,C.POINTER(S)).contents.value if prop.format==1 and prop.data else None
+                    self.observed[prop.name.decode()]=value.decode(errors="replace") if value else ""
+                continue
             if not self.active:continue
             if e.event_id==6:self.started=True
             elif e.event_id==8 and self.started:
                 self.loaded=True;self.loading=False;self.recovery.playing(time.monotonic())
-                self.has_video=self._get("vid","no") not in ("no","0","")
+                self.has_video=self.observed.get("vid","") not in ("no","0","")
                 self._status("Playing live · MPV · Checking decoder")
             elif e.event_id==7 and self.started and e.data:
                 end=C.cast(e.data,C.POINTER(EndFile)).contents
@@ -225,33 +264,38 @@ class LivePlayer:
             elif e.event_id==5 and e.error<0 and self.loading:
                 self._recover("MPV command failed "+str(e.error))
     def _tick(self):
-        if self.dirty.is_set():
-            self.dirty.clear();self.area.queue_render()
         if not self.core:return True
         now=time.monotonic()
-        if now-self.last_probe<0.12:return True
-        self.last_probe=now;self._events()
+        self._events()
         if not self.active:return True
-        buffering=self._get("paused-for-cache","no")=="yes"
+        buffering=self.observed.get("paused-for-cache")=="yes"
         self.recovery.buffering(buffering,now)
         if self.loaded:
-            self.has_video=self._get("vid","no") not in ("no","0","")
-            if not self.audio_preferred:
-                self._prefer_audio()
+            self.has_video=self.observed.get("vid","") not in ("no","0","")
+            if not self.audio_preferred and now-self.audio_probe>=1:
+                self.audio_probe=now;self._prefer_audio()
             if not self.paused and not buffering:
-                current=self._get("hwdec-current","")
-                if self.has_video and current=="no" and gpu_required(self.decoder_mode):
+                current=self.observed.get("hwdec-current","")
+                if self.has_video and current=="no" and gpu_required(self.decoder_mode) and not self.test:
                     if self.cpu_since is None:self.cpu_since=now
                     if now-self.cpu_since>=2:
                         self.active=False;self.loading=False;self.loaded=False;self.frame_visible=False
-                        self.api.command(self.core,"stop");self.frame_cb(False);self.dirty.set()
+                        self.api.command(self.core,"stop");self.frame_cb(False);self._request_render()
                         self._status("GPU decoding unavailable for this stream · CPU playback stopped")
                         return True
                 else:self.cpu_since=None
                 self.recovery.playing(now)
                 render_note=" · Software OpenGL" if is_software_gl(self.gl_renderer) else ""
-                self._status("Playing live · "+decoder_label(current,self.has_video)+render_note)
-            elif buffering and not self.paused:self._status("Buffering… · MPV")
+                if self.has_video and now-self.stats_at>=2:
+                    if self.stats_at:
+                        self.stats_text=" · "+video_stats((self.render_count-self.stats_count)/(now-self.stats_at),
+                            self.observed.get("frame-drop-count"),self.observed.get("container-fps"))
+                    self.stats_at=now;self.stats_count=self.render_count
+                self._status("Playing live · "+decoder_label(current,self.has_video)+render_note
+                    +(self.stats_text if self.render_low else ""))
+            else:
+                self.stats_at=0;self.stats_text=""
+                if buffering and not self.paused:self._status("Buffering… · MPV")
         issue=self.recovery.problem(now,self.has_video,self.loaded,self.paused)
         if issue:self._recover(issue)
         return True
@@ -260,7 +304,7 @@ class LivePlayer:
     def _recover(self,reason):
         self.active=False;self.loaded=False;self.frame_visible=False;self.frame_cb(False)
         if self.core:self.api.command(self.core,"stop")
-        self.dirty.set()
+        self._request_render()
         delay=self.recovery.retry() if self.channel and not self.paused else None
         if delay is None:
             self._status(reason+" · Select Reconnect")
@@ -321,8 +365,9 @@ class LivePlayer:
         self._cancel_retry();self.channel=None;self.generation+=1
         self.active=False;self.loaded=False;self.frame_visible=False
         if self.core:self.api.command(self.core,"stop")
-        self.frame_cb(False);self.dirty.set()
+        self.frame_cb(False);self._request_render()
     def close(self):
+        with self.render_lock:self.closed=True
         self.stop()
         if self.timer:GLib.source_remove(self.timer);self.timer=None
         if self.area.get_realized():self.area.make_current()

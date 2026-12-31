@@ -189,7 +189,7 @@ class Window(Gtk.ApplicationWindow):
         diagnostics.append(btn("↻ Reconnect",self.reconnect))
         self.decoder=dropdown(list(MODE_LABELS));self.decoder.set_hexpand(True)
         self.decoder.set_selected(MODE_IDS.index(mode_id(self.settings.get("decode_mode","auto"))))
-        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Intel / VA-API only and copy-back only stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
+        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Low-power Intel uses copy-back and lighter rendering. GPU-only modes stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
         self.decoder.connect("notify::selected",lambda *_:self.save());diagnostics.append(self.decoder)
         self.player_status=label("Select a channel","muted",True);self.right.append(self.player_status)
         bottom=box();bottom.set_margin_start(18);bottom.set_margin_end(18);bottom.set_margin_bottom(10)
@@ -290,7 +290,7 @@ class Window(Gtk.ApplicationWindow):
             if time.monotonic()>self.smoke_deadline:raise RuntimeError("MPV UI playback test timed out")
             if self.smoke_phase==0:
                 if not self.player.context:return True
-                self.player.start_test();self.smoke_phase=1;return True
+                self.player.start_test();assert self.player.render_low;self.smoke_phase=1;return True
             if self.smoke_phase==1:
                 if self.player.render_count<6:return True
                 self.smoke_generation=self.player.generation;self.smoke_context=self.player.context.value
@@ -331,6 +331,15 @@ class Window(Gtk.ApplicationWindow):
             if self.player.render_count<self.smoke_frames+6:return True
             assert self.player.generation==self.smoke_generation and self.player.context.value==self.smoke_context
             assert self.player.fit=="Fit" and self.picture.get_realized()
+            assert self.player.stats_text and "Render" in self.player.stats_text
+            assert self.player.observed.get("hwdec-current")=="no"
+            assert self.player._get("options/scale")=="bilinear"
+            print("Low-power renderer and asynchronous decoder statistics verified:",self.player.stats_text)
+            # Switch back to normal playback and verify the original scaling is restored.
+            self.player.decoder_mode="software"
+            self.player._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
+            assert not self.player.render_low
+            assert self.player._get("options/scale")==self.player.render_defaults["scale"]
             print("Embedded MPV OpenGL frames continued through fullscreen, aspect modes and Escape.")
             self.get_application().smoke_ok=True
         except Exception:
@@ -553,7 +562,7 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.3 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.4 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via embedded libmpv. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()
