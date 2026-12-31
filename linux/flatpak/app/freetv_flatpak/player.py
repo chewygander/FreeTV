@@ -162,7 +162,7 @@ class LivePlayer:
         if native:
             options.update({"vo":"gpu","gpu-api":"opengl","gpu-context":"wayland",
                 "input-default-bindings":"yes","input-vo-keyboard":"yes",
-                "osc":"no","title":"freeTV · Native video",
+                "title":"freeTV · Native video",
                 "force-window":"no","autofit":"75%x75%"})
             if self.test:options.update({"terminal":"yes","msg-level":"all=warn,vo=debug","gpu-sw":"yes"})
         self.core=self.api.core(options)
