@@ -70,6 +70,50 @@
       ]
     },
     {
+      "name": "hwdata",
+      "buildsystem": "simple",
+      "build-commands": [
+        "./configure --prefix=/app --disable-blacklist",
+        "make install",
+        "install -Dm644 LICENSE /app/share/licenses/hwdata/LICENSE"
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/vcrhonek/hwdata.git",
+          "tag": "v0.398",
+          "commit": "4c97c196390e16a84d3394e7e6f0608046f7ba81"
+        }
+      ],
+      "cleanup": [
+        "/share/hwdata",
+        "/share/pkgconfig"
+      ]
+    },
+    {
+      "name": "libdisplay-info",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Dbuildtype=release"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://gitlab.freedesktop.org/emersion/libdisplay-info/-/releases/0.3.0/downloads/libdisplay-info-0.3.0.tar.xz",
+          "sha256": "6ae77cd937f9cf7d1321d35c116062c4911e8447010a6a713ac4286f7a9d5987"
+        }
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/bin/di-edid-decode",
+        "/share/man"
+      ],
+      "post-install": [
+        "install -Dm644 /run/build/libdisplay-info/LICENSE /app/share/licenses/libdisplay-info/LICENSE"
+      ]
+    },
+    {
       "name": "libmpv",
       "buildsystem": "meson",
       "config-opts": [

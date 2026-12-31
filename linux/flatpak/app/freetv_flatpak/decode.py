@@ -13,7 +13,7 @@ def mode_id(mode):
 
 def decoder_options(mode):
     _, value, required = MODES[mode_id(mode)]
-    return {"hwdec": value, "hwdec-software-fallback": "no" if required else "yes"}
+    return {"hwdec": value, "hwdec-software-fallback": "no" if required else "3"}
 
 def gpu_required(mode):
     return MODES[mode_id(mode)][2]
