@@ -9,7 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 from .catalogue import LANG_CODES, web_url
 from .recovery import Recovery, MAX_RETRIES
-from .decode import mode_id, decoder_options, decoder_label, gpu_required, is_software_gl, LOW_POWER_RENDER, render_options, video_stats, is_native, native_stats
+from .decode import mode_id, decoder_options, decoder_label, gpu_required, is_software_gl, LOW_POWER_RENDER, render_options, video_stats, is_native, is_direct_embedded, native_stats
 from .mpv_locale import create_mpv_handle, use_non_c_test_locale
 
 P=C.c_void_p
@@ -100,7 +100,7 @@ class LivePlayer:
         self.decoder_mode="auto";self.cpu_since=None;self.gl_renderer=""
         self.observed={};self.render_defaults={};self.render_low=False
         self.stats_at=0;self.stats_count=0;self.stats_text="";self.audio_probe=0
-        self.native=False;self.native_pos="";self.native_pos_at=0
+        self.native=False;self.direct_embedded=False;self.wl_display=None;self.native_pos="";self.native_pos_at=0
         self.update_cb=Update(lambda _:self._request_render())
         self.proc_cb=GetProc(self._get_proc)
         self.gl=None;self.egl=None
@@ -148,9 +148,30 @@ class LivePlayer:
             self._request_render()
         except Exception as exc:
             self._dispose()
-            self._status("MPV initialization failed: "+str(exc))
+            self._status(("Integrated Intel GPU unavailable: " if self.direct_embedded else "MPV initialization failed: ")+str(exc))
+    def _wayland_display_pointer(self):
+        # libmpv direct VA-API interop needs the same EGL/native display as GTK.
+        # GDK's borrowed wl_display is not introspectable; obtain it through
+        # GDK's public C API, using the PyGObject capsule rather than hash().
+        display=self.area.get_display()
+        if display.__gtype__.name != "GdkWaylandDisplay":
+            raise RuntimeError("Integrated Intel GPU requires a Wayland session")
+        if not self.egl:
+            raise RuntimeError("EGL unavailable")
+        if not bind(self.egl,"eglGetCurrentContext",P)() or not bind(self.egl,"eglGetCurrentDisplay",P)():
+            raise RuntimeError("GTK did not create a current EGL context")
+        capsule=display.__gpointer__
+        capsule_name=bind(C.pythonapi,"PyCapsule_GetName",S,C.py_object)(capsule)
+        pointer=bind(C.pythonapi,"PyCapsule_GetPointer",P,C.py_object,S)(capsule,capsule_name)
+        gtk=C.CDLL("libgtk-4.so.1")
+        wl=bind(gtk,"gdk_wayland_display_get_wl_display",P,P)(pointer)
+        if not wl:raise RuntimeError("Wayland display unavailable")
+        # Hold a reference for the render context's entire lifetime.
+        self.wl_display=display
+        return P(wl)
     def _create_core(self,native):
         self.native=native
+        self.direct_embedded=not native and is_direct_embedded(self.decoder_mode)
         if not self.api:self.api=MPV()
         options={"config":"no","terminal":"no",
             "vo":"libmpv","ao":"null" if self.test else "pulse",
@@ -173,13 +194,19 @@ class LivePlayer:
         self.render_low=False
         if not native:
             init=GLInit(self.proc_cb,None)
+            render_params=[(1,S(b"opengl")),(2,C.byref(init))]
+            if self.direct_embedded:
+                # MPV_RENDER_PARAM_WL_DISPLAY = 9; the data is wl_display*,
+                # not a pointer to a pointer. The GDK display owns it.
+                render_params.append((9,self._wayland_display_pointer()))
             self.api.check(self.api.mpv_render_context_create(C.byref(self.context),self.core,
-                params((1,S(b"opengl")),(2,C.byref(init)))))
+                params(*render_params)))
             self.api.mpv_render_context_set_update_callback(self.context,self.update_cb,None)
         self.set_fit(self.fit)
     def _ensure_backend(self):
         wanted=is_native(self.decoder_mode)
-        if self.core and self.native==wanted:return True
+        direct=is_direct_embedded(self.decoder_mode)
+        if self.core and self.native==wanted and self.direct_embedded==direct:return True
         self.active=False
         if self.area.get_realized():self.area.make_current()
         self._dispose()
@@ -191,13 +218,14 @@ class LivePlayer:
             return True
         except Exception as exc:
             self._dispose()
-            self._status("Native MPV initialization failed: "+str(exc))
+            self._status("MPV backend initialization failed: "+str(exc))
             return False
     def _dispose(self):
         if self.context:
             self.api.mpv_render_context_free(self.context);self.context=P()
         if self.core:
             self.api.mpv_terminate_destroy(self.core);self.core=None
+        self.wl_display=None
     def _unrealize(self,area):
         area.make_current();self._dispose()
     def _render(self,area,_context):
@@ -245,7 +273,7 @@ class LivePlayer:
         self.recovery.begin(time.monotonic());self.audio_preferred=False;self.cpu_since=None
         self.audio_probe=0;self.stats_at=0;self.stats_count=self.render_count;self.stats_text=""
         self.native_pos="";self.native_pos_at=time.monotonic()
-        low=self.decoder_mode in ("intel-low","native-intel")
+        low=self.decoder_mode in ("intel-low","native-intel","embedded-intel")
         if low!=self.render_low:
             # Restore the actual MPV defaults on returning to normal modes.
             for key,value in render_options(self.decoder_mode,self.render_defaults).items():
@@ -317,16 +345,16 @@ class LivePlayer:
                 self.audio_probe=now;self._prefer_audio()
             if not self.paused and not buffering:
                 current=self.observed.get("hwdec-current","")
-                if self.has_video and current=="no" and gpu_required(self.decoder_mode) and not self.test:
+                if self.has_video and gpu_required(self.decoder_mode) and not self.test and (current=="no" or (self.direct_embedded and current and current!="vaapi")):
                     if self.cpu_since is None:self.cpu_since=now
                     if now-self.cpu_since>=2:
                         self.active=False;self.loading=False;self.loaded=False;self.frame_visible=False
                         self.api.command(self.core,"stop");self.frame_cb(False);self._request_render()
-                        self._status("GPU decoding unavailable for this stream · CPU playback stopped")
+                        self._status("Direct VA-API unavailable · Choose Native MPV (Intel)" if self.direct_embedded else "GPU decoding unavailable for this stream · CPU playback stopped")
                         return True
                 else:self.cpu_since=None
                 self.recovery.playing(now)
-                render_note=" · Native MPV window" if self.native else (" · Software OpenGL" if is_software_gl(self.gl_renderer) else "")
+                render_note=" · Native MPV window" if self.native else ((" · Integrated Intel" if self.direct_embedded else "") + (" · Software OpenGL" if is_software_gl(self.gl_renderer) else ""))
                 if self.native and self.has_video:
                     pos=self.observed.get("time-pos","")
                     if pos and pos!=self.native_pos:

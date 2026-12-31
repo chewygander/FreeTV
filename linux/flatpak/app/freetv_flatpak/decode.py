@@ -4,6 +4,7 @@ MODES = {
     "vaapi": ("Intel / VA-API only", "vaapi,vaapi-copy", True),
     "vaapi-copy": ("VA-API copy-back only", "vaapi-copy", True),
     "intel-low": ("Low-power Intel mode", "vaapi-copy", True),
+    "embedded-intel": ("Integrated Intel GPU (experimental)", "vaapi", True),
     "native-intel": ("Native MPV (Intel)", "vaapi,vaapi-copy", True),
     "software": ("Software decode (CPU)", "no", False),
 }
@@ -44,7 +45,7 @@ LOW_POWER_RENDER = {
 }
 
 def render_options(mode, defaults):
-    return LOW_POWER_RENDER.copy() if mode_id(mode) in ("intel-low","native-intel") else defaults.copy()
+    return LOW_POWER_RENDER.copy() if mode_id(mode) in ("intel-low","native-intel","embedded-intel") else defaults.copy()
 
 def video_stats(render_fps, dropped, source_fps):
     def number(value):
@@ -61,6 +62,9 @@ def video_stats(render_fps, dropped, source_fps):
 
 def is_native(mode):
     return mode_id(mode) == "native-intel"
+
+def is_direct_embedded(mode):
+    return mode_id(mode) == "embedded-intel"
 
 def native_stats(measured, dropped):
     parts=[]

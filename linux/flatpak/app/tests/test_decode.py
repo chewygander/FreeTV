@@ -1,5 +1,5 @@
 import unittest
-from freetv_flatpak.decode import decoder_options,decoder_label,gpu_required,mode_id,is_software_gl,render_options,LOW_POWER_RENDER,video_stats,is_native,native_stats
+from freetv_flatpak.decode import decoder_options,decoder_label,gpu_required,mode_id,is_software_gl,render_options,LOW_POWER_RENDER,video_stats,is_native,is_direct_embedded,native_stats
 from freetv_flatpak.recovery import Recovery
 
 class DecoderTests(unittest.TestCase):
@@ -8,7 +8,7 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(mode_id(None),"auto")
         self.assertEqual(mode_id("unknown"),"auto")
     def test_gpu_only(self):
-        for mode in ("vaapi","vaapi-copy","intel-low","native-intel"):
+        for mode in ("vaapi","vaapi-copy","intel-low","native-intel","embedded-intel"):
             self.assertTrue(gpu_required(mode))
             self.assertEqual(decoder_options(mode)["hwdec-software-fallback"],"no")
         self.assertFalse(gpu_required("auto"))
@@ -42,3 +42,10 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(decoder_options("native-intel")["hwdec"],"vaapi,vaapi-copy")
         self.assertEqual(native_stats("29.9","2"),"Decoded 30 fps (estimated) · 2 dropped")
         self.assertEqual(native_stats(None,None),"")
+
+    def test_direct_embedded_policy(self):
+        self.assertTrue(is_direct_embedded("embedded-intel"))
+        self.assertFalse(is_native("embedded-intel"))
+        self.assertFalse(is_direct_embedded("native-intel"))
+        self.assertEqual(decoder_options("embedded-intel"),{"hwdec":"vaapi","hwdec-software-fallback":"no"})
+        self.assertEqual(render_options("embedded-intel",{}),LOW_POWER_RENDER)

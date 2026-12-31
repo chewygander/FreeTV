@@ -189,7 +189,7 @@ class Window(Gtk.ApplicationWindow):
         diagnostics.append(btn("↻ Reconnect",self.reconnect))
         self.decoder=dropdown(list(MODE_LABELS));self.decoder.set_hexpand(True)
         self.decoder.set_selected(MODE_IDS.index(mode_id(self.settings.get("decode_mode","auto"))))
-        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Native MPV (Intel) opens a separate video window without GTK rendering. Low-power Intel uses copy-back and lighter rendering. GPU-only modes stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
+        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Native MPV (Intel) opens a separate video window without GTK rendering. Low-power Intel uses copy-back and lighter rendering. Integrated Intel GPU (experimental) tries direct VA-API in this panel on Wayland. GPU-only modes stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
         self.decoder.connect("notify::selected",lambda *_:self.save());diagnostics.append(self.decoder)
         self.player_status=label("Select a channel","muted",True);self.right.append(self.player_status)
         bottom=box();bottom.set_margin_start(18);bottom.set_margin_end(18);bottom.set_margin_bottom(10)
@@ -345,6 +345,31 @@ class Window(Gtk.ApplicationWindow):
             if self.smoke_phase==7:
                 if self.player.render_count<self.smoke_frames+6:return True
                 print("Returned from native output to working embedded video.")
+                self.player.decoder_mode="embedded-intel"
+                self.player._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
+                assert self.player.direct_embedded and self.player.context and self.player.wl_display is not None,self.player.last_status
+                self.smoke_context=self.player.context.value
+                self.smoke_generation=self.player.generation
+                self.smoke_frames=self.player.render_count;self.smoke_phase=8;return True
+            if self.smoke_phase==8:
+                if self.player.render_count<self.smoke_frames+6:return True
+                self.show_fullscreen_view(True)
+                self.smoke_frames=self.player.render_count;self.smoke_phase=9;return True
+            if self.smoke_phase==9:
+                if self.player.render_count<self.smoke_frames+6:return True
+                self.show_fullscreen_view(False)
+                self.smoke_frames=self.player.render_count;self.smoke_phase=10;return True
+            if self.smoke_phase==10:
+                if self.player.render_count<self.smoke_frames+6:return True
+                assert self.player.context.value==self.smoke_context and self.player.generation==self.smoke_generation
+                print("Integrated Intel EGL/Wayland display context renders through fullscreen and return (synthetic CPU decode).")
+                self.player.decoder_mode="native-intel"
+                self.player._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
+                assert self.player.native and not self.player.context and self.player.wl_display is None,self.player.last_status
+                self.smoke_phase=11;return True
+            if self.smoke_phase==11:
+                if not self.player.loaded or self.player.observed.get("vo-configured")!="yes":return True
+                print("Native MPV fallback works after integrated Intel mode.")
                 self.get_application().smoke_ok=True
                 self.close();return False
             if self.player.render_count<self.smoke_frames+6:return True
@@ -588,7 +613,7 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.5 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.6 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via embedded libmpv. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()

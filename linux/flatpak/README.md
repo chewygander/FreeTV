@@ -37,7 +37,7 @@ On Fedora, install GitHub CLI and GnuPG if needed (`sudo dnf install gh gnupg2`)
 
 Every Linux build first passes the existing playback tests, then generates and verifies a signed repository with a real local install. Until the owner secret is configured, the workflow tests with a disposable key and does not deploy anything. After the secret is configured, successful default-branch builds deploy to Pages automatically. The Android APK remains separate from this workflow.
 
-## Embedded and native MPV playback (1.1.5)
+## Embedded and native MPV playback (1.1.6)
 
 The numeric locale is normalized before creating libmpv, preventing initialization failures on localized Linux desktops without changing the application language or saved preferences.
 
@@ -50,6 +50,10 @@ For older Intel Chromebooks, choose **Low-power Intel mode** and press Reconnect
 Frame updates are now scheduled directly from MPV notifications, and frequently changing playback properties are observed asynchronously instead of blocking the GUI with repeated property requests. The GTK smoke test exercises this rendering path with synthetic CPU-decoded video; real Intel GPU playback requires physical hardware.
 
 For persistent embedded rendering stalls, select **Native MPV (Intel)** and Reconnect. MPV opens its own native OpenGL window (Wayland only), bypassing the GTK video surface and trying direct VA-API before copy-back. The browser retains its channel guide, favourites, playback controls, subtitle/audio selection and aspect settings. Use Fullscreen in the browser or the native window's F/Esc keys; closing the native window stops playback, and Play/Reconnect opens it again. Select any other decoder mode to return to integrated playback. Use the normal Fedora Wayland desktop session for this mode; embedded playback remains available on X11. This alternative does not display embedded render-FPS statistics; it reports an estimate of decoded FPS and MPV output drops instead. Hardware playback still requires testing on the target machine.
+
+### Experimental integrated Intel GPU mode
+
+Choose **Integrated Intel GPU (experimental)** and press Reconnect on a Wayland session. This passes GTK's borrowed native Wayland display to libmpv while its EGL context is current, enabling the direct VA-API interop path in the existing embedded video panel. It requests VA-API without copy-back or sustained CPU fallback and retains lightweight scaling and the existing fullscreen controls. The status displays the active decoder and measured embedded render FPS. If it is unavailable or stutters, select **Native MPV (Intel)** and Reconnect; its independent backend is unchanged. Other saved modes are preserved, and the selector remembers the user's choice. CI tests the EGL/Wayland integration and fullscreen transitions with synthetic CPU-decoded video, not physical Intel hardware. Smooth GPU playback is not guaranteed until tested on the target device.
 
 ## Features
 
