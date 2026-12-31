@@ -1,5 +1,5 @@
 import unittest
-from freetv_flatpak.decode import decoder_options,decoder_label,gpu_required,mode_id,is_software_gl,render_options,LOW_POWER_RENDER,video_stats
+from freetv_flatpak.decode import decoder_options,decoder_label,gpu_required,mode_id,is_software_gl,render_options,LOW_POWER_RENDER,video_stats,is_native,native_stats
 from freetv_flatpak.recovery import Recovery
 
 class DecoderTests(unittest.TestCase):
@@ -8,7 +8,7 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(mode_id(None),"auto")
         self.assertEqual(mode_id("unknown"),"auto")
     def test_gpu_only(self):
-        for mode in ("vaapi","vaapi-copy","intel-low"):
+        for mode in ("vaapi","vaapi-copy","intel-low","native-intel"):
             self.assertTrue(gpu_required(mode))
             self.assertEqual(decoder_options(mode)["hwdec-software-fallback"],"no")
         self.assertFalse(gpu_required("auto"))
@@ -35,3 +35,10 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(render_options("software",defaults),defaults)
         self.assertEqual(video_stats(24.9,"3","25"),"Render 25 fps · source 25 fps · 3 dropped")
         self.assertEqual(video_stats(24.9,None,"nan"),"Render 25 fps")
+
+    def test_native_output_policy(self):
+        self.assertTrue(is_native("native-intel"))
+        self.assertFalse(is_native("intel-low"))
+        self.assertEqual(decoder_options("native-intel")["hwdec"],"vaapi,vaapi-copy")
+        self.assertEqual(native_stats("29.9","2"),"Decoded 30 fps (estimated) · 2 dropped")
+        self.assertEqual(native_stats(None,None),"")

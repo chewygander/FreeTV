@@ -102,7 +102,7 @@ class Window(Gtk.ApplicationWindow):
             self.rows=parse_m3u(io.StringIO('#EXTM3U\n#EXTINF:-1 tvg-id="Example.uk" group-title="News",Example TV\nhttps://example.com/live.m3u8\n'))
             self.language_index=LanguageIndex()
             self.rebuild_groups();self.apply_filter()
-            self.smoke_phase=0;self.smoke_deadline=time.monotonic()+20
+            self.smoke_phase=0;self.smoke_deadline=time.monotonic()+30
             GLib.timeout_add(200,self.smoke_fullscreen)
     def build(self):
         root=box(True,0);self.browser_view=root
@@ -189,7 +189,7 @@ class Window(Gtk.ApplicationWindow):
         diagnostics.append(btn("↻ Reconnect",self.reconnect))
         self.decoder=dropdown(list(MODE_LABELS));self.decoder.set_hexpand(True)
         self.decoder.set_selected(MODE_IDS.index(mode_id(self.settings.get("decode_mode","auto"))))
-        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Low-power Intel uses copy-back and lighter rendering. GPU-only modes stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
+        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Native MPV (Intel) opens a separate video window without GTK rendering. Low-power Intel uses copy-back and lighter rendering. GPU-only modes stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
         self.decoder.connect("notify::selected",lambda *_:self.save());diagnostics.append(self.decoder)
         self.player_status=label("Select a channel","muted",True);self.right.append(self.player_status)
         bottom=box();bottom.set_margin_start(18);bottom.set_margin_end(18);bottom.set_margin_bottom(10)
@@ -328,6 +328,25 @@ class Window(Gtk.ApplicationWindow):
                 assert self.full_key_pressed(None,Gdk.KEY_Escape,0,0)
                 assert self.left.get_visible() and self.head.get_visible()
                 self.smoke_frames=self.player.render_count;self.smoke_phase=4;return True
+            if self.smoke_phase==5:
+                pos=self.player.observed.get("time-pos","")
+                if not self.player.loaded or self.player.observed.get("vo-configured")!="yes" or not pos or float(pos)<0.5:return True
+                assert self.player._get("current-vo")=="gpu"
+                assert not self.player.context
+                print("Native MPV GPU video output opened and played synthetic video without GTK render context.")
+                self.player.native_fullscreen()
+                self.smoke_phase=6;return True
+            if self.smoke_phase==6:
+                self.player.native_fullscreen()
+                self.player.decoder_mode="software"
+                self.player._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
+                assert self.player.context and not self.player.native
+                self.smoke_frames=self.player.render_count;self.smoke_phase=7;return True
+            if self.smoke_phase==7:
+                if self.player.render_count<self.smoke_frames+6:return True
+                print("Returned from native output to working embedded video.")
+                self.get_application().smoke_ok=True
+                self.close();return False
             if self.player.render_count<self.smoke_frames+6:return True
             assert self.player.generation==self.smoke_generation and self.player.context.value==self.smoke_context
             assert self.player.fit=="Fit" and self.picture.get_realized()
@@ -341,6 +360,11 @@ class Window(Gtk.ApplicationWindow):
             assert not self.player.render_low
             assert self.player._get("options/scale")==self.player.render_defaults["scale"]
             print("Embedded MPV OpenGL frames continued through fullscreen, aspect modes and Escape.")
+            if self.smoke_phase==4:
+                self.player.decoder_mode="native-intel"
+                self.player._load("av://lavfi:testsrc2=size=640x360:rate=30",{})
+                assert self.player.native and not self.player.context
+                self.smoke_phase=5;return True
             self.get_application().smoke_ok=True
         except Exception:
             import traceback;traceback.print_exc()
@@ -546,6 +570,8 @@ class Window(Gtk.ApplicationWindow):
         self.placeholder.set_label("▶  Select a channel");self.live_badge.set_label("READY")
         self.player_status.set_label("Stopped")
     def fullscreen(self):
+        if self.player.native:
+            self.player.native_fullscreen();return
         active=not self.fullscreen_active
         self.show_fullscreen_view(active)
         if active:Gtk.Window.fullscreen(self)
@@ -562,7 +588,7 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.4 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.5 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via embedded libmpv. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()

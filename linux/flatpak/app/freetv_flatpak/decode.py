@@ -4,6 +4,7 @@ MODES = {
     "vaapi": ("Intel / VA-API only", "vaapi,vaapi-copy", True),
     "vaapi-copy": ("VA-API copy-back only", "vaapi-copy", True),
     "intel-low": ("Low-power Intel mode", "vaapi-copy", True),
+    "native-intel": ("Native MPV (Intel)", "vaapi,vaapi-copy", True),
     "software": ("Software decode (CPU)", "no", False),
 }
 MODE_IDS = tuple(MODES)
@@ -43,7 +44,7 @@ LOW_POWER_RENDER = {
 }
 
 def render_options(mode, defaults):
-    return LOW_POWER_RENDER.copy() if mode_id(mode) == "intel-low" else defaults.copy()
+    return LOW_POWER_RENDER.copy() if mode_id(mode) in ("intel-low","native-intel") else defaults.copy()
 
 def video_stats(render_fps, dropped, source_fps):
     def number(value):
@@ -56,4 +57,19 @@ def video_stats(render_fps, dropped, source_fps):
     fps, drops = number(source_fps), number(dropped)
     if fps: parts.append(f"source {fps:.0f} fps")
     if drops is not None: parts.append(f"{int(drops)} dropped")
+    return " · ".join(parts)
+
+def is_native(mode):
+    return mode_id(mode) == "native-intel"
+
+def native_stats(measured, dropped):
+    parts=[]
+    try:
+        fps=float(measured)
+        if 0 < fps < 1000: parts.append(f"Decoded {fps:.0f} fps (estimated)")
+    except (ValueError,TypeError): pass
+    try:
+        n=int(dropped)
+        if n >= 0: parts.append(f"{n} dropped")
+    except (ValueError,TypeError):pass
     return " · ".join(parts)

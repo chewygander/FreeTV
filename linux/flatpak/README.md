@@ -18,7 +18,7 @@ After installing, open freeTV in your application menu or use:
 
 The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
 
-## Embedded MPV playback (1.1.4)
+## Embedded and native MPV playback (1.1.5)
 
 The numeric locale is normalized before creating libmpv, preventing initialization failures on localized Linux desktops without changing the application language or saved preferences.
 
@@ -29,6 +29,8 @@ If video stops arriving or libmpv reports a playback error, freeTV now attempts 
 For older Intel Chromebooks, choose **Low-power Intel mode** and press Reconnect. It uses VA-API copy-back and lightweight scaling, avoiding extra GPU rendering passes. Normal modes restore MPV's original scaling settings. The status line displays actual decoding mode, software OpenGL (if detected), render FPS, source FPS when reported, and cumulative MPV video-output drops. Render FPS counts new frames drawn by the embedded surface, not physical display refresh. The low-power mode trades some scaling quality for lower load and does not guarantee smooth playback on every codec or machine.
 
 Frame updates are now scheduled directly from MPV notifications, and frequently changing playback properties are observed asynchronously instead of blocking the GUI with repeated property requests. The GTK smoke test exercises this rendering path with synthetic CPU-decoded video; real Intel GPU playback requires physical hardware.
+
+For persistent embedded rendering stalls, select **Native MPV (Intel)** and Reconnect. MPV opens its own native OpenGL window (Wayland or X11), bypassing the GTK video surface and trying direct VA-API before copy-back. The browser retains its channel guide, favourites, playback controls, subtitle/audio selection and aspect settings. Use Fullscreen in the browser or the native window's F/Esc keys; closing the native window stops playback, and Play/Reconnect opens it again. Select any other decoder mode to return to integrated playback. This alternative does not display embedded render-FPS statistics; it reports an estimate of decoded FPS and MPV output drops instead. Hardware playback still requires testing on the target machine.
 
 ## Features
 
