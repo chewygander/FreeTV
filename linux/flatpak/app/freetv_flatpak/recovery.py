@@ -56,5 +56,5 @@ class Recovery:
         if self.retries >= MAX_RETRIES:
             return None
         self.retries += 1
-        self.software = True
+        # Retain the selected decoder; a network retry must not force CPU decoding.
         return 2 ** (self.retries - 1)

@@ -9,6 +9,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, GLib
 from .catalogue import LANG_CODES, web_url
 from .recovery import Recovery, MAX_RETRIES
+from .decode import mode_id, decoder_options, decoder_label, gpu_required, is_software_gl
 from .mpv_locale import create_mpv_handle, use_non_c_test_locale
 
 P=C.c_void_p
@@ -93,6 +94,7 @@ class LivePlayer:
         self.recovery=Recovery();self.retry_id=None;self.volume_level=0.8;self.fit="Fit"
         self.last_probe=0;self.last_status="";self.has_video=False;self.frame_visible=False
         self.audio_selected=None;self.sub_selected="no";self.audio_preferred=False
+        self.decoder_mode="auto";self.cpu_since=None;self.gl_renderer=""
         self.update_cb=Update(lambda _:self.dirty.set())
         self.proc_cb=GetProc(self._get_proc)
         self.gl=None;self.egl=None
@@ -119,13 +121,15 @@ class LivePlayer:
             self.gl_get=bind(self.gl,"glGetIntegerv",None,C.c_uint,C.POINTER(I))
             self.gl_clear_color=bind(self.gl,"glClearColor",None,*([C.c_float]*4))
             self.gl_clear=bind(self.gl,"glClear",None,C.c_uint)
+            gl_string=bind(self.gl,"glGetString",S,C.c_uint)
+            self.gl_renderer=(gl_string(0x1F01) or b"").decode(errors="replace")
             try:
                 self.egl=C.CDLL("libEGL.so.1")
                 bind(self.egl,"eglGetProcAddress",P,S)
             except OSError:self.egl=None
             options={"config":"no","terminal":"no",
                 "vo":"libmpv","ao":"null" if self.test else "pulse",
-                "video-sync":"audio","framedrop":"vo","hwdec":"auto-copy",
+                "video-sync":"audio","framedrop":"vo","hwdec":"no",
                 "cache":"yes","cache-secs":"8","demuxer-max-bytes":"48MiB",
                 "cache-pause":"yes","cache-pause-wait":"2","network-timeout":"15",
                 "keep-open":"no","idle":"yes","volume":str(int(self.volume_level*100)),
@@ -176,18 +180,24 @@ class LivePlayer:
             self._set("keepaspect","no" if self.fit=="Stretch" else "yes")
             self._set("panscan","1" if self.fit=="Zoom" else "0")
             self.dirty.set()
-    def start(self,channel,language,software=False):
+    def start(self,channel,language,decoder="auto"):
         if not web_url(channel.url):self._status("Invalid stream address");return
         if not self.core:self._status("MPV video surface is not ready");return
         self._cancel_retry();self.channel=channel;self.language=language
-        self.recovery=Recovery(software=software);self.audio_selected=None;self.sub_selected="no"
+        self.decoder_mode=mode_id(decoder)
+        self.recovery=Recovery(software=self.decoder_mode=="software");self.audio_selected=None;self.sub_selected="no"
         self._load(channel.url,channel.headers)
     def _load(self,url,headers):
         if not self.core:return
         self.generation+=1;self.active=True;self.loading=True;self.started=False;self.loaded=False;self.paused=False
         self.has_video=False;self.frame_visible=False;self.frame_cb(False)
-        self.recovery.begin(time.monotonic());self.audio_preferred=False
-        self._set("pause","no");self._set("hwdec","no" if self.recovery.software else "auto-copy")
+        self.recovery.begin(time.monotonic());self.audio_preferred=False;self.cpu_since=None
+        self._set("pause","no")
+        for key,value in decoder_options(self.decoder_mode).items():
+            if self._set(key,value)<0:
+                self.active=False;self.loading=False
+                self._status("MPV decoder option unavailable · Select another decoder")
+                self.api.command(self.core,"stop");return
         self._set("user-agent",headers.get("User-Agent","freeTV"));self._set("sid",self.sub_selected)
         self._set("aid",self.audio_selected or "auto")
         self._status("Connecting… · MPV")
@@ -195,7 +205,7 @@ class LivePlayer:
         if r<0:self._recover("MPV could not open stream")
         self.dirty.set()
     def start_test(self):
-        self.recovery=Recovery(software=True)
+        self.decoder_mode="software";self.recovery=Recovery(software=True)
         self._load("av://lavfi:testsrc2=size=320x180:rate=30",{})
     def _events(self):
         while self.core:
@@ -206,7 +216,7 @@ class LivePlayer:
             elif e.event_id==8 and self.started:
                 self.loaded=True;self.loading=False;self.recovery.playing(time.monotonic())
                 self.has_video=self._get("vid","no") not in ("no","0","")
-                self._status("Playing live · MPV")
+                self._status("Playing live · MPV · Checking decoder")
             elif e.event_id==7 and self.started and e.data:
                 end=C.cast(e.data,C.POINTER(EndFile)).contents
                 if end.reason in (0,4):
@@ -229,7 +239,18 @@ class LivePlayer:
             if not self.audio_preferred:
                 self._prefer_audio()
             if not self.paused and not buffering:
-                self.recovery.playing(now);self._status("Playing live · MPV")
+                current=self._get("hwdec-current","")
+                if self.has_video and current=="no" and gpu_required(self.decoder_mode):
+                    if self.cpu_since is None:self.cpu_since=now
+                    if now-self.cpu_since>=2:
+                        self.active=False;self.loading=False;self.loaded=False;self.frame_visible=False
+                        self.api.command(self.core,"stop");self.frame_cb(False);self.dirty.set()
+                        self._status("GPU decoding unavailable for this stream · CPU playback stopped")
+                        return True
+                else:self.cpu_since=None
+                self.recovery.playing(now)
+                render_note=" · Software OpenGL" if is_software_gl(self.gl_renderer) else ""
+                self._status("Playing live · "+decoder_label(current,self.has_video)+render_note)
             elif buffering and not self.paused:self._status("Buffering… · MPV")
         issue=self.recovery.problem(now,self.has_video,self.loaded,self.paused)
         if issue:self._recover(issue)
@@ -250,9 +271,10 @@ class LivePlayer:
         self.retry_id=None
         if self.channel:self._load(self.channel.url,self.channel.headers)
         return False
-    def reconnect(self,software=False):
+    def reconnect(self,decoder="auto"):
         if self.channel:
-            self._cancel_retry();self.recovery=Recovery(software=software)
+            self._cancel_retry();self.decoder_mode=mode_id(decoder)
+            self.recovery=Recovery(software=self.decoder_mode=="software")
             self._load(self.channel.url,self.channel.headers)
     def _tracks(self,kind):
         rows=[]

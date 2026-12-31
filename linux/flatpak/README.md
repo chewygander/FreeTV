@@ -18,13 +18,13 @@ After installing, open freeTV in your application menu or use:
 
 The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
 
-## Embedded MPV playback (1.1.2)
+## Embedded MPV playback (1.1.3)
 
 The numeric locale is normalized before creating libmpv, preventing initialization failures on localized Linux desktops without changing the application language or saved preferences.
 
 Double-click the video or press F11 to open a dedicated video-only fullscreen view. Move the pointer to reveal the controls; they hide after three seconds of inactivity, even if GTK generates repeated motion events at the same pointer position. Escape or double-click returns to the mini player without reopening the stream. Fit, Zoom and Stretch apply in both layouts.
 
-If video stops arriving or libmpv reports a playback error, freeTV now attempts to reconnect to the same channel automatically. Retries are bounded and switch to software decoding. You can also use **Reconnect** or select **Software decode** before playing or reconnecting; software decoding may use more CPU. Buffering is handled without resuming a user-paused stream. The status line shows a diagnostic error domain/code without stream credentials.
+If video stops arriving or libmpv reports a playback error, freeTV now attempts to reconnect to the same channel automatically. Retries are bounded and preserve the selected decoder (including GPU-only modes). You can also use **Reconnect** or select **Software decode** before playing or reconnecting; software decoding may use more CPU. Buffering is handled without resuming a user-paused stream. The status line shows a diagnostic error domain/code without stream credentials.
 
 ## Features
 
@@ -43,6 +43,10 @@ With flatpak and flatpak-builder available (or the Flathub org.flatpak.Builder a
     flatpak-builder --user --install-deps-from=flathub --force-clean --repo=repo builddir io.github.chewygander.FreeTV.json
     flatpak build-bundle repo freeTV-Linux-x86_64.flatpak io.github.chewygander.FreeTV --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
 
-This version builds libmpv into the Flatpak rather than launching a separate player or installing MPV on the host. The GTK OpenGL surface remains attached during fullscreen transitions. MPV uses its audio clock, frame dropping and safe copy-back hardware decoding when available, and can be switched to software decoding. The GNOME runtime supplies FFmpeg libraries. Dependency sources and pinned versions are in the manifest. The Flatpak workflow tests core parsing, recovery timing, and synthetic decoding and continuous OpenGL frame rendering across fullscreen changes in its own runtime. Live playback on actual Bazzite hardware remains to be tested. The Android APK is a separate build and is not changed by this project.
+This version builds libmpv into the Flatpak rather than launching a separate player or installing MPV on the host. The GTK OpenGL surface remains attached during fullscreen transitions. MPV uses its audio clock, frame dropping, and GPU-first decoding: direct VA-API, VA-API copy-back, then automatic hardware or CPU fallback. The status shows actual decoder use and flags software OpenGL. Intel / VA-API only and VA-API copy-back only prevent sustained CPU fallback; select a different channel or explicitly choose software decoding if a codec is unsupported. The GNOME runtime supplies FFmpeg libraries. Dependency sources and pinned versions are in the manifest. The Flatpak workflow tests core parsing, recovery timing, and synthetic decoding and continuous OpenGL frame rendering across fullscreen changes in its own runtime. Live playback on actual Bazzite hardware remains to be tested. The Android APK is a separate build and is not changed by this project.
 
 Upstream data: https://github.com/iptv-org/iptv and public XMLTV guide feeds from Freeview EPG, EPG.PW and Kanya. The runtime provides GTK; libmpv, libass and libplacebo are built from the pinned upstream sources and their license texts are installed under /app/share/licenses. No source redistribution licence has been selected for freeTV itself.
+
+## Intel Chromebook / Fedora hardware video decoding
+
+The ASUS C523NA uses Apollo Lake Intel graphics. The Flatpak now requires compiled VA-API, DRM and EGL support, rather than silently building without VA-API. The GNOME runtime's Intel VA-API extension supplies the modern iHD media driver; keep your Flatpak runtime and graphics extensions updated with `flatpak update`. An old i965 driver is not bundled. Choose **Intel / VA-API only** and then **Reconnect** to avoid CPU decoding. If direct rendering is unreliable choose **VA-API copy-back only**. The status must say `GPU decoding · VA-API` or `GPU decoding · VA-API copy-back` to confirm actual hardware decoding. Older Intel chips cannot decode all modern codecs (e.g. AV1), so try another channel or lower-resolution source if needed. No firmware changes required. GPU use depends on the actual host driver and stream and cannot be verified by the software-OpenGL CI runner.

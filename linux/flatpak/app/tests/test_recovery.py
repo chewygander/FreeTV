@@ -6,7 +6,7 @@ class RecoveryTests(unittest.TestCase):
         r=Recovery();r.begin(0);r.playing(2);r.frame(4)
         self.assertIsNone(r.problem(18,True,True))
         self.assertEqual(r.problem(19,True,True),'Video stopped updating')
-        self.assertEqual(r.retry(),1);self.assertTrue(r.software)
+        self.assertEqual(r.retry(),1);self.assertFalse(r.software)
         r.begin(20);r.playing(21);r.frame(22)
         self.assertIsNone(r.problem(30,True,True))
     def test_no_first_frame(self):
@@ -30,4 +30,4 @@ class RecoveryTests(unittest.TestCase):
         r=Recovery();r.retry();r.begin(0);r.playing(1);r.frame(55)
         self.assertIsNone(r.problem(60,True,True));self.assertEqual(r.retries,1)
         self.assertIsNone(r.problem(61,True,True));self.assertEqual(r.retries,0)
-        self.assertTrue(r.software)
+        self.assertFalse(r.software)

@@ -22,13 +22,14 @@ jobs:
         with:
           manifest-path: linux/flatpak/io.github.chewygander.FreeTV.json
           bundle: freeTV-Linux-x86_64.flatpak
-          cache-key: freetv-flatpak-gnome50-mpv-v1
+          cache-key: freetv-flatpak-gnome50-mpv-vaapi-v2
           upload-artifact: false
       - name: Verify MPV decoding and embedded OpenGL playback
         shell: bash
         run: |
           set -euo pipefail
           flatpak install --user --noninteractive --reinstall ./freeTV-Linux-x86_64.flatpak
+          flatpak run --user --command=sh io.github.chewygander.FreeTV -c 'ldd /app/lib/libmpv.so.2 | grep -q libva-drm'
           flatpak run --user io.github.chewygander.FreeTV --self-test
           if ! command -v xvfb-run >/dev/null; then
             dnf install -y xorg-x11-server-Xvfb xauth

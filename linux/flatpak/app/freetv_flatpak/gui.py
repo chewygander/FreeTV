@@ -14,6 +14,7 @@ from gi.repository import Gtk, Gdk, Gio, GLib, Pango
 from .catalogue import (ALL, MODES, LanguageIndex, atomic_bytes, download, get_guides,
                         get_playlist, read_json, parse_m3u)
 from .player import LivePlayer, self_test, video_area
+from .decode import MODE_IDS, MODE_LABELS, mode_id
 from .mpv_locale import use_non_c_test_locale
 
 ID="io.github.chewygander.FreeTV"
@@ -186,9 +187,9 @@ class Window(Gtk.ApplicationWindow):
         volume.append(vol);self.right.append(volume)
         diagnostics=box();self.right.append(diagnostics)
         diagnostics.append(btn("↻ Reconnect",self.reconnect))
-        self.decoder=dropdown(["Auto decode","Software decode"]);self.decoder.set_hexpand(True)
-        self.decoder.set_selected(1 if self.settings.get("software_decode",False) else 0)
-        self.decoder.set_tooltip_text("Software decode avoids GPU decoder problems and may use more CPU. Takes effect when you play or reconnect.")
+        self.decoder=dropdown(list(MODE_LABELS));self.decoder.set_hexpand(True)
+        self.decoder.set_selected(MODE_IDS.index(mode_id(self.settings.get("decode_mode","auto"))))
+        self.decoder.set_tooltip_text("GPU preferred tries VA-API first. Intel / VA-API only and copy-back only stop if GPU decoding is unavailable. Select a mode, then Play or Reconnect.")
         self.decoder.connect("notify::selected",lambda *_:self.save());diagnostics.append(self.decoder)
         self.player_status=label("Select a channel","muted",True);self.right.append(self.player_status)
         bottom=box();bottom.set_margin_start(18);bottom.set_margin_end(18);bottom.set_margin_bottom(10)
@@ -339,7 +340,7 @@ class Window(Gtk.ApplicationWindow):
         if self.smoke:return
         import json
         try:
-            atomic_bytes(self.config/"settings.json",json.dumps({"language":self.language,"mode":self.mode,"favorites":sorted(self.favorites),"size":selected(self.size),"software_decode":self.decoder.get_selected()==1}).encode())
+            atomic_bytes(self.config/"settings.json",json.dumps({"language":self.language,"mode":self.mode,"favorites":sorted(self.favorites),"size":selected(self.size),"decode_mode":MODE_IDS[self.decoder.get_selected()]}).encode())
         except OSError:self.state.set_label("Preferences could not be saved")
     def submit(self,executor,work,done):
         f=executor.submit(work)
@@ -527,9 +528,9 @@ class Window(Gtk.ApplicationWindow):
             self.playing=self.selection
             self.full_title.set_label(self.playing.name)
             self.placeholder.set_label("Connecting to "+self.playing.name)
-            self.player.start(self.playing,self.language,self.decoder.get_selected()==1)
+            self.player.start(self.playing,self.language,MODE_IDS[self.decoder.get_selected()])
     def reconnect(self):
-        if self.playing:self.player.reconnect(self.decoder.get_selected()==1)
+        if self.playing:self.player.reconnect(MODE_IDS[self.decoder.get_selected()])
         else:self.play_selected()
     def stop(self):
         self.player.stop();self.playing=None
@@ -552,7 +553,7 @@ class Window(Gtk.ApplicationWindow):
         idx=(idx+n)%len(self.visible);self.selection=self.visible[idx];self.page=idx//PAGE
         self.render();self.details();self.play_selected()
     def about(self):
-        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.2 Flatpak",
+        d=Gtk.AboutDialog(transient_for=self,modal=True,program_name="freeTV",version="1.1.3 Flatpak",
                           comments="Live TV, public channel listings and XMLTV guides. Playback via embedded libmpv. Only use sources you are entitled to watch.",
                           website="https://github.com/chewygander/FreeTV")
         d.present()

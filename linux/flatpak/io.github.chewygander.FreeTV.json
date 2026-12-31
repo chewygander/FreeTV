@@ -82,13 +82,15 @@
         "-Dplain-gl=enabled",
         "-Dgl=enabled",
         "-Dlibavdevice=enabled",
-        "-Ddrm=disabled",
+        "-Ddrm=enabled",
         "-Dwayland=disabled",
         "-Dx11=disabled",
-        "-Dvaapi=auto",
+        "-Dvaapi=enabled",
         "-Dvulkan=disabled",
         "-Dpulse=enabled",
-        "-Dmanpage-build=disabled"
+        "-Dmanpage-build=disabled",
+        "-Dvaapi-drm=enabled",
+        "-Degl=enabled"
       ],
       "sources": [
         {
