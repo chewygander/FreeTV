@@ -18,6 +18,25 @@ After installing, open freeTV in your application menu or use:
 
 The Flatpak has network, desktop display, audio and graphics permissions only. No broad home/host filesystem access is needed. Preferences and cached public listings are stored in the app's per-user Flatpak directory.
 
+## Automatic updates
+
+After the first successful Pages deployment, open [freeTV for Linux](https://chewygander.github.io/FreeTV/) to install the signed Flatpak from the official update repository. The repository uses the same app ID and branch as the standalone bundle. For existing bundle installs, migrate **once** to the new origin:
+
+    flatpak list --app --columns=application,installation | grep FreeTV
+
+If the existing app is installed system-wide, use:
+
+    flatpak remote-add --system --if-not-exists freetv https://chewygander.github.io/FreeTV/freetv.flatpakrepo
+    flatpak install --system --reinstall freetv io.github.chewygander.FreeTV
+
+If it is installed per-user, replace both instances of `--system` with `--user`. This changes the update origin without deleting the application's saved data. Verify via `flatpak info --show-origin io.github.chewygander.FreeTV` (expected: freetv). Thereafter KDE Discover and `flatpak update` can find new releases. Standalone bundles remain available from Actions.
+
+### Repository owner: one-time setup
+
+On Fedora, install GitHub CLI and GnuPG if needed (`sudo dnf install gh gnupg2`). Review and run `bash linux/flatpak/setup-updates.sh` locally as the GitHub account owner. It enables Pages with the GitHub Actions source, creates a dedicated signing key locally, stores its private part in the repository's encrypted Actions secret, and records the public fingerprint as a repository variable. It then triggers the workflow. Never share the private key; keep a secure backup of the keyring. Re-running the setup retains an existing key.
+
+Every Linux build first passes the existing playback tests, then generates and verifies a signed repository with a real local install. Until the owner secret is configured, the workflow tests with a disposable key and does not deploy anything. After the secret is configured, successful default-branch builds deploy to Pages automatically. The Android APK remains separate from this workflow.
+
 ## Embedded and native MPV playback (1.1.5)
 
 The numeric locale is normalized before creating libmpv, preventing initialization failures on localized Linux desktops without changing the application language or saved preferences.

@@ -8,11 +8,16 @@ on:
       - '.github/workflows/build-flatpak.yml'
 permissions:
   contents: read
+concurrency:
+  group: freetv-flatpak-publish
+  cancel-in-progress: false
 jobs:
   flatpak:
     name: Build x86-64 Flatpak
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      publish: ${{ steps.signed_repo.outputs.publish }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
       options: --privileged
@@ -60,3 +65,31 @@ jobs:
             freeTV-Linux-x86_64.flatpak
             SHA256SUMS.txt
           if-no-files-found: error
+
+      - name: Build and verify signed Flatpak update repository
+        id: signed_repo
+        shell: bash
+        env:
+          FREETV_FLATPAK_SIGNING_KEY: ${{ secrets.FREETV_FLATPAK_SIGNING_KEY }}
+          FREETV_FLATPAK_SIGNING_FINGERPRINT: ${{ vars.FREETV_FLATPAK_SIGNING_FINGERPRINT }}
+        run: bash linux/flatpak/publish-repo.sh repo flatpak-site
+      - name: Upload verified repository for Pages
+        if: steps.signed_repo.outputs.publish == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: flatpak-site
+  deploy:
+    name: Publish freeTV updates to GitHub Pages
+    needs: flatpak
+    if: needs.flatpak.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy signed repository
+        id: deployment
+        uses: actions/deploy-pages@v4
