@@ -35,6 +35,22 @@ jobs:
             dnf install -y xorg-x11-server-Xvfb xauth
           fi
           xvfb-run -a flatpak run --user --socket=x11 --env=GDK_BACKEND=x11 --env=LIBGL_ALWAYS_SOFTWARE=1 io.github.chewygander.FreeTV --ui-smoke
+          # Exercise native Wayland output using a headless compositor.
+          if ! command -v weston >/dev/null; then
+            dnf install -y weston
+          fi
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          chmod 700 "$XDG_RUNTIME_DIR"
+          export WAYLAND_DISPLAY=wayland-freetv-test
+          LIBGL_ALWAYS_SOFTWARE=1 weston --backend=headless --socket="$WAYLAND_DISPLAY" --idle-time=0 > /tmp/freetv-weston.log 2>&1 &
+          compositor=$!
+          trap 'kill "$compositor" 2>/dev/null || true; cat /tmp/freetv-weston.log' EXIT
+          for i in $(seq 1 50); do
+            if [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]; then break; fi
+            sleep .2
+          done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          flatpak run --user --socket=wayland --nosocket=x11 --env=GDK_BACKEND=wayland --env=LIBGL_ALWAYS_SOFTWARE=1 io.github.chewygander.FreeTV --native-smoke
           sha256sum freeTV-Linux-x86_64.flatpak > SHA256SUMS.txt
       - name: Upload installable Flatpak
         uses: actions/upload-artifact@v4

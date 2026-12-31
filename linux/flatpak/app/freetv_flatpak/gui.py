@@ -360,7 +360,7 @@ class Window(Gtk.ApplicationWindow):
             assert not self.player.render_low
             assert self.player._get("options/scale")==self.player.render_defaults["scale"]
             print("Embedded MPV OpenGL frames continued through fullscreen, aspect modes and Escape.")
-            if self.smoke_phase==4:
+            if self.smoke_phase==4 and self.get_application().native_smoke:
                 self.player.decoder_mode="native-intel"
                 self.player._load("av://lavfi:testsrc2=size=640x360:rate=30",{})
                 assert self.player.native and not self.player.context
@@ -601,9 +601,9 @@ class Window(Gtk.ApplicationWindow):
         return False
 
 class App(Gtk.Application):
-    def __init__(self,smoke=False):
+    def __init__(self,smoke=False,native_smoke=False):
         super().__init__(application_id=ID,flags=Gio.ApplicationFlags.NON_UNIQUE if smoke else Gio.ApplicationFlags.DEFAULT_FLAGS)
-        self.smoke=smoke;self.win=None;self.smoke_ok=False
+        self.smoke=smoke;self.native_smoke=native_smoke;self.win=None;self.smoke_ok=False
     def do_activate(self):
         if self.win:self.win.present();return
         provider=Gtk.CssProvider();provider.load_from_bytes(GLib.Bytes.new(CSS))
@@ -624,6 +624,6 @@ class App(Gtk.Application):
 def main(argv=None):
     argv=sys.argv[1:] if argv is None else argv
     if "--self-test" in argv:self_test();return 0
-    app=App("--ui-smoke" in argv)
+    app=App("--ui-smoke" in argv or "--native-smoke" in argv,native_smoke="--native-smoke" in argv)
     code=app.run([])
     return 1 if app.smoke and not app.smoke_ok else code

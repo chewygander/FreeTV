@@ -160,7 +160,7 @@ class LivePlayer:
             "keep-open":"no","idle":"yes","volume":str(int(self.volume_level*100)),
             "sub-visibility":"yes","sid":"no","input-default-bindings":"no"}
         if native:
-            options.update({"vo":"gpu","gpu-api":"opengl","gpu-context":"auto",
+            options.update({"vo":"gpu","gpu-api":"opengl","gpu-context":"wayland",
                 "input-default-bindings":"yes","input-vo-keyboard":"yes",
                 "osc":"no","title":"freeTV · Native video",
                 "force-window":"no","autofit":"75%x75%"})

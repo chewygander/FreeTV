@@ -128,7 +128,7 @@
         "-Dlibavdevice=enabled",
         "-Ddrm=enabled",
         "-Dwayland=enabled",
-        "-Dx11=enabled",
+        "-Dx11=disabled",
         "-Dvaapi=enabled",
         "-Dvulkan=disabled",
         "-Dpulse=enabled",
