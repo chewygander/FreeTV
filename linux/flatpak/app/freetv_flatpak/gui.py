@@ -287,7 +287,7 @@ class Window(Gtk.ApplicationWindow):
             self.show_fullscreen_view(True)
     def smoke_fullscreen(self):
         try:
-            if time.monotonic()>self.smoke_deadline:raise RuntimeError("MPV UI playback test timed out")
+            if time.monotonic()>self.smoke_deadline:raise RuntimeError(f"MPV UI playback test timed out in phase {self.smoke_phase}: {self.player.last_status}; {self.player.observed}")
             if self.smoke_phase==0:
                 if not self.player.context:return True
                 self.player.start_test();assert self.player.render_low;self.smoke_phase=1;return True
@@ -363,7 +363,7 @@ class Window(Gtk.ApplicationWindow):
             if self.smoke_phase==4 and self.get_application().native_smoke:
                 self.player.decoder_mode="native-intel"
                 self.player._load("av://lavfi:testsrc2=size=640x360:rate=30",{})
-                assert self.player.native and not self.player.context
+                assert self.player.native and self.player.core and self.player.active and not self.player.context,self.player.last_status
                 self.smoke_phase=5;return True
             self.get_application().smoke_ok=True
         except Exception:

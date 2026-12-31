@@ -42,7 +42,7 @@ jobs:
           export XDG_RUNTIME_DIR=$(mktemp -d)
           chmod 700 "$XDG_RUNTIME_DIR"
           export WAYLAND_DISPLAY=wayland-freetv-test
-          LIBGL_ALWAYS_SOFTWARE=1 weston --backend=headless --socket="$WAYLAND_DISPLAY" --idle-time=0 > /tmp/freetv-weston.log 2>&1 &
+          LIBGL_ALWAYS_SOFTWARE=1 weston --backend=headless --renderer=gl --socket="$WAYLAND_DISPLAY" --idle-time=0 > /tmp/freetv-weston.log 2>&1 &
           compositor=$!
           trap 'kill "$compositor" 2>/dev/null || true; cat /tmp/freetv-weston.log' EXIT
           for i in $(seq 1 50); do

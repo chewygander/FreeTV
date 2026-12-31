@@ -164,6 +164,7 @@ class LivePlayer:
                 "input-default-bindings":"yes","input-vo-keyboard":"yes",
                 "osc":"no","title":"freeTV · Native video",
                 "force-window":"no","autofit":"75%x75%"})
+            if self.test:options.update({"terminal":"yes","msg-level":"all=warn,vo=debug","gpu-sw":"yes"})
         self.core=self.api.core(options)
         self.observed.clear()
         for index,key in enumerate(("vid","paused-for-cache","hwdec-current","frame-drop-count","container-fps","pause","estimated-vf-fps","time-pos","vo-configured"),1):
