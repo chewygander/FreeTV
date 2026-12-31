@@ -154,7 +154,7 @@ class LivePlayer:
             self.observed.clear()
             for index,key in enumerate(("vid","paused-for-cache","hwdec-current","frame-drop-count","container-fps"),1):
                 self.api.check(self.api.mpv_observe_property(self.core,index,key.encode(),1))
-            self.render_defaults={k:self._get("options/"+k) for k in LOW_POWER_RENDER}
+            self.render_defaults={k:self._get("options/"+k,None) for k in LOW_POWER_RENDER}
             self.render_low=False
             init=GLInit(self.proc_cb,None)
             self.api.check(self.api.mpv_render_context_create(C.byref(self.context),self.core,
@@ -218,7 +218,7 @@ class LivePlayer:
         if low!=self.render_low:
             # Restore the actual MPV defaults on returning to normal modes.
             for key,value in render_options(self.decoder_mode,self.render_defaults).items():
-                if not value or self._set("options/"+key,value)<0:
+                if value is None or self._set("options/"+key,value)<0:
                     self.active=False;self.loading=False
                     self._status("MPV rendering option unavailable · "+key)
                     self.api.command(self.core,"stop");return
